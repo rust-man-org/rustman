@@ -1,6 +1,6 @@
 [package]
 name = "rustman"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "Rustman — pure-Rust native API testing tool built with iced"
 authors = ["animeshchaudhri"]
@@ -13,7 +13,7 @@ path = "src/main.rs"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 authors = ["animeshchaudhri"]
 license = "MIT"
@@ -44,6 +44,7 @@ flate2 = "1"
 futures-util = "0.3"
 git2 = { version = "0.21", features = ["vendored-libgit2", "vendored-openssl"] }
 hmac = "0.13"
+log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "query",
@@ -162,6 +163,7 @@ rustman-update = { workspace = true, optional = true }
 # Misc
 uuid.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
+log.workspace = true
 dirs.workspace = true
 open = "5"
 rfd = "0.17"
@@ -188,7 +190,7 @@ zip.workspace = true
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
 
 [profile.release]
-opt-level = 'z'
+opt-level = 3
 strip = true
 lto = true
 codegen-units = 1

@@ -15,9 +15,8 @@ const REPOSITORY: &str = "https://github.com/rust-man-org/rustman";
 const ISSUES: &str = "https://github.com/rust-man-org/rustman/issues";
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let link = |label: &'static str, url: &'static str| {
-        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular)
-            .on_press(Message::App(AppMsg::OpenUrl(url.to_owned())))
+    let link = |label: &'static str, url: String| {
+        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular).on_press(Message::App(AppMsg::OpenUrl(url)))
     };
     let mut page = column![
         row![
@@ -32,7 +31,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ]
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),
-        row![link("Source on GitHub", REPOSITORY), link("Report a bug", ISSUES)].spacing(SPACE_MD),
+        row![
+            link("Source on GitHub", REPOSITORY.to_owned()),
+            link("Report a bug", ISSUES.to_owned()),
+            link("Open log folder", state.data_dir.to_string_lossy().into_owned()),
+        ]
+        .spacing(SPACE_MD),
         iced::widget::button(text("Built in Rust with iced").size(TEXT_SM).color(t.text_subtle))
             .on_press(Message::Settings(SettingsMsg::CreatorTapped))
             .padding(0)

@@ -49,6 +49,8 @@ pub struct Actions<M> {
     pub value: fn(String, String) -> M,
     pub remove: fn(String) -> M,
     pub append: fn(KvField, String) -> M,
+    /// Marks a cell's edit as a paste.
+    pub paste: fn(M) -> M,
 }
 
 impl<M> Clone for Actions<M> {
@@ -81,8 +83,8 @@ pub fn kv_table<'a, M: Clone + 'a>(
 
 fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
     let id = r.id;
-    let key = cell(t, "Key", r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s));
-    let value = cell(t, "Value", r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s));
+    let key = cell(t, "Key", r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
+    let value = cell(t, "Value", r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
     let mut value_cell = row![value].align_y(Alignment::Center);
     if let Some(suffix) = r.suffix {
         value_cell = value_cell.push(suffix);
@@ -112,8 +114,8 @@ fn placeholder_row<'a, M: Clone + 'a>(t: &'a Tokens, a: Actions<M>, placeholder:
         columns(
             t,
             Space::new().width(EDGE_CELL).into(),
-            cell(t, placeholder, "", UI_FONT, None, move |s| (a.append)(KvField::Key, s)),
-            cell(t, "Value", "", UI_FONT, None, move |s| (a.append)(KvField::Value, s)),
+            cell(t, placeholder, "", UI_FONT, None, move |s| (a.append)(KvField::Key, s), a.paste),
+            cell(t, "Value", "", UI_FONT, None, move |s| (a.append)(KvField::Value, s), a.paste),
         ),
     )
 }
@@ -144,7 +146,8 @@ fn cell<'a, M: Clone + 'a>(
     value: &'a str,
     font: Font,
     id: Option<iced::widget::Id>,
-    on_input: impl Fn(String) -> M + 'a,
+    on_input: impl Fn(String) -> M + Copy + 'a,
+    paste: fn(M) -> M,
 ) -> Element<'a, M> {
     if !crate::ui::request::cell::is_inline(value) {
         return crate::ui::request::cell::preview(value, t);
@@ -155,6 +158,7 @@ fn cell<'a, M: Clone + 'a>(
     }
     input
         .on_input(on_input)
+        .on_paste(move |s| paste(on_input(s)))
         .font(font)
         .size(TEXT_SM)
         .padding([0.0, SPACE_MD])

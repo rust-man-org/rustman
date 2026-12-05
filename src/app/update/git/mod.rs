@@ -74,8 +74,20 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             sync::keep_mine(state, &tab);
             Task::none()
         }
-        GitMsg::SwitchBlocked { branch, changes } => {
-            state.git.prompt = Some(GitPrompt::Switch { branch, changes });
+        GitMsg::SwitchBlocked {
+            repo,
+            generation,
+            branch,
+            changes,
+        } => {
+            if is_current(state, &repo, generation) {
+                state.git.prompt = Some(GitPrompt::Switch {
+                    repo,
+                    generation,
+                    branch,
+                    changes,
+                });
+            }
             Task::none()
         }
         GitMsg::AskRestore(id) => {
@@ -149,14 +161,20 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             branch,
             discard: false,
         },
-        GitMsg::DiscardAndSwitch(branch) => {
-            state.git.prompt = None;
-            GitJob::Switch {
+        GitMsg::DiscardAndSwitch(branch) => match state
+            .git
+            .prompt
+            .take_if(|p| matches!(p, GitPrompt::Switch { .. }))
+        {
+            Some(GitPrompt::Switch {
+                repo, generation, ..
+            }) if is_current(state, &repo, generation) => GitJob::Switch {
                 repo,
                 branch,
                 discard: true,
-            }
-        }
+            },
+            _ => return Task::none(),
+        },
         GitMsg::RestoreCommit(commit) => {
             state.git_restore_confirm = None;
             GitJob::Restore { repo, commit }
@@ -350,10 +368,10 @@ fn remove_repo(state: &mut AppState, id: &str, keep_collections: bool) -> Task<M
             remove_collection(state, collection);
         }
     }
-    repos::save(&state.data_dir, &state.git_repos);
-    state.status_message = Some(format!(
-        "Removed {} from Rustman; its folder is untouched",
-        repo.name
+    let notes: Vec<String> = save_repos(state).into_iter().collect();
+    state.status_message = Some(sync::with_notes(
+        format!("Removed {} from Rustman; its folder is untouched", repo.name),
+        &notes,
     ));
     if state.git_active_repo == id {
         return activate_repo(state, repos::LOCAL_ID.to_owned());
@@ -410,11 +428,11 @@ pub(crate) fn default_identity_task() -> Task<Message> {
     )
 }
 
-/// What a job for the active repository writes to git: its collections as
-/// saved, read the way the job reads them.
+/// What a job for `repo_id` writes to git: its collections as saved, read
+/// the way the job reads them.
 #[cfg(test)]
-fn collections_for_active(state: &AppState) -> Vec<ImportedCollection> {
-    let ids = owned_collection_ids(state, &state.git_active_repo);
+fn saved_collections(state: &AppState, repo_id: &str) -> Vec<ImportedCollection> {
+    let ids = owned_collection_ids(state, repo_id);
     let store = state.store.as_ref().expect("tests boot with a store");
     store.now(move |s| jobs::read_collections(s.connection(), &ids))
 }
@@ -422,16 +440,18 @@ fn collections_for_active(state: &AppState) -> Vec<ImportedCollection> {
 /// The collections `repo_id` holds. Local holds every one no other
 /// repository claims, except those kept out of git altogether.
 fn owned_collection_ids(state: &AppState, repo_id: &str) -> Vec<String> {
-    let all: Vec<String> = state
-        .collections
-        .iter()
-        .map(|c| c.id.clone())
-        .filter(|id| !state.git.local_only.contains(id))
-        .collect();
-    owned_ids(&state.git_repos, &all, repo_id)
+    let all: Vec<String> = state.collections.iter().map(|c| c.id.clone()).collect();
+    owned_ids(&state.git_repos, &all, &state.git.local_only, repo_id)
 }
 
-fn owned_ids(repos: &[GitRepo], all_collection_ids: &[String], repo_id: &str) -> Vec<String> {
+/// Of `all_collection_ids`, those `repo_id` holds: a collection deleted
+/// since is no longer held anywhere.
+fn owned_ids(
+    repos: &[GitRepo],
+    all_collection_ids: &[String],
+    local_only: &[String],
+    repo_id: &str,
+) -> Vec<String> {
     if repo_id == repos::LOCAL_ID {
         let claimed: HashSet<&String> = repos
             .iter()
@@ -440,16 +460,46 @@ fn owned_ids(repos: &[GitRepo], all_collection_ids: &[String], repo_id: &str) ->
             .collect();
         all_collection_ids
             .iter()
-            .filter(|id| !claimed.contains(id))
+            .filter(|id| !claimed.contains(id) && !local_only.contains(id))
             .cloned()
             .collect()
     } else {
         repos
             .iter()
             .find(|r| r.id == repo_id)
-            .map(|r| r.collection_ids.clone())
+            .map(|r| {
+                r.collection_ids
+                    .iter()
+                    .filter(|id| all_collection_ids.contains(id))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
     }
+}
+
+/// Takes a collection the user deleted off its repository's list.
+pub(super) fn forget_collection(state: &mut AppState, id: &str) {
+    let Some(repo) = state
+        .git_repos
+        .iter_mut()
+        .find(|r| r.collection_ids.iter().any(|c| c == id))
+    else {
+        return;
+    };
+    repo.collection_ids.retain(|c| c != id);
+    if let Some(note) = save_repos(state) {
+        state.status_message = Some(note);
+    }
+}
+
+/// Saves the repository list; `None` once saved, otherwise why it wasn't
+/// and what that means.
+fn save_repos(state: &AppState) -> Option<String> {
+    let error = repos::save(&state.data_dir, &state.git_repos).err()?;
+    Some(format!(
+        "Couldn't save the repository list, so this change is lost on restart: {error}"
+    ))
 }
 
 /// Remove a collection, its folders and its requests from state and the DB.
@@ -508,7 +558,7 @@ mod restore_tests {
         ];
         let all = vec!["a".into(), "b".into(), "c".into(), "local".into()];
         // A restore on r1 must never reach c (r2) or local — only a, b are deletable.
-        assert_eq!(owned_ids(&repos, &all, "r1"), vec!["a", "b"]);
+        assert_eq!(owned_ids(&repos, &all, &[], "r1"), vec!["a", "b"]);
     }
 
     #[test]
@@ -516,9 +566,20 @@ mod restore_tests {
         let repos = vec![repo(repos::LOCAL_ID, &[]), repo("r1", &["a", "b"])];
         let all = vec!["a".into(), "b".into(), "local1".into(), "local2".into()];
         assert_eq!(
-            owned_ids(&repos, &all, repos::LOCAL_ID),
+            owned_ids(&repos, &all, &[], repos::LOCAL_ID),
             vec!["local1", "local2"]
         );
+        assert_eq!(
+            owned_ids(&repos, &all, &["local1".into()], repos::LOCAL_ID),
+            vec!["local2"]
+        );
+    }
+
+    #[test]
+    fn a_deleted_collection_is_owned_by_no_repository() {
+        let repos = vec![repo(repos::LOCAL_ID, &[]), repo("r1", &["a", "deleted"])];
+        let all = vec!["a".into()];
+        assert_eq!(owned_ids(&repos, &all, &[], "r1"), vec!["a"]);
     }
 }
 
@@ -562,6 +623,7 @@ mod unsaved_tab_tests {
             id: "c".into(),
             name: "c".into(),
             created_at: 0,
+            source: None,
         };
         let mut req = SavedRequest::new_in("c".into(), "r1".into());
         req.id = "r1".into();
@@ -580,7 +642,7 @@ mod unsaved_tab_tests {
         (state, dir)
     }
 
-    /// The commit writes `collections_for_active`; checking that data (and
+    /// The commit writes `saved_collections`; checking that data (and
     /// that no handler flushed the tab synchronously) covers what lands in
     /// git without running the blocking commit job.
     #[test]
@@ -591,7 +653,7 @@ mod unsaved_tab_tests {
         state.git_commit_message = "msg".into();
         let _ = handle(&mut state, GitMsg::Commit);
 
-        let committed = collections_for_active(&state);
+        let committed = saved_collections(&state, &state.git_active_repo);
         let request = &committed[0].requests[0];
         assert_eq!(request.url, "https://saved.example");
         assert_eq!(request.pre_request_script, "print(\"saved\")");

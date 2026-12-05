@@ -12,7 +12,8 @@ use crate::domain::request::HttpMethod;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKind {
-    Collection { expanded: bool },
+    /// `refreshable` when it was imported from a URL.
+    Collection { expanded: bool, refreshable: bool },
     Folder { expanded: bool },
     Request { collection_id: String, method: HttpMethod },
     /// Stands in for the children of an open collection or folder that has none.
@@ -41,7 +42,7 @@ impl Row {
     pub fn is_open(&self) -> bool {
         matches!(
             self.kind,
-            RowKind::Collection { expanded: true } | RowKind::Folder { expanded: true }
+            RowKind::Collection { expanded: true, .. } | RowKind::Folder { expanded: true }
         )
     }
 }
@@ -57,7 +58,10 @@ pub fn rows(state: &AppState) -> Vec<Row> {
             id: collection.id.clone(),
             name: collection.name.clone(),
             depth: 0,
-            kind: RowKind::Collection { expanded },
+            kind: RowKind::Collection {
+                expanded,
+                refreshable: collection.source.is_some(),
+            },
         });
         if expanded {
             index.push_children(state, &mut out, &collection.id, true, 1);
@@ -158,7 +162,7 @@ impl<'a> Index<'a> {
 pub fn fingerprint(state: &AppState) -> u64 {
     let mut h = FxHasher::default();
     for c in &state.collections {
-        (&c.id, &c.name).hash(&mut h);
+        (&c.id, &c.name, c.source.is_some()).hash(&mut h);
     }
     for g in &state.groups {
         (&g.id, &g.parent_id, g.parent_is_collection, g.sort_order, &g.name).hash(&mut h);

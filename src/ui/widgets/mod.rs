@@ -1,5 +1,6 @@
 pub mod focus_nav;
 pub mod key_guard;
+pub mod keyed_list;
 pub mod kv_table;
 pub mod overlay;
 pub mod panel_splitter;

@@ -36,14 +36,29 @@ fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {
     }
 }
 
-/// Green when every test passed, red when any failed.
+/// Green when every test passed, red when any failed or a script errored.
 fn tests_dot(tab: &RequestTabState, kind: &ResponseTab, t: &Tokens) -> Option<iced::Color> {
-    if *kind != ResponseTab::Tests || tab.test_results.is_empty() {
+    if *kind != ResponseTab::Tests || (tab.test_results.is_empty() && tab.script_error.is_none()) {
         return None;
     }
-    Some(if tab.test_results.iter().any(|r| !r.passed) {
+    Some(if tab.script_error.is_some() || tab.test_results.iter().any(|r| !r.passed) {
         t.status.error
     } else {
         t.status.success
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_error_marks_the_tests_tab_even_with_no_tests() {
+        let t = crate::ui::theme::Palette::tokens();
+        let mut tab = RequestTabState::new();
+        assert_eq!(tests_dot(&tab, &ResponseTab::Tests, t), None);
+        tab.script_error = Some("Test script error: boom".into());
+        assert_eq!(tests_dot(&tab, &ResponseTab::Tests, t), Some(t.status.error));
+        assert_eq!(tests_dot(&tab, &ResponseTab::Body, t), None);
+    }
 }

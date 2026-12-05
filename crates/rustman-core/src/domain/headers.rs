@@ -39,6 +39,11 @@ impl Headers {
         self.position(name).map(|i| self.0.remove(i).1)
     }
 
+    /// Keeps only the headers `keep` accepts, in order.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str, &str) -> bool) {
+        self.0.retain(|(k, v)| keep(k, v));
+    }
+
     /// The number of headers, duplicates counted.
     pub fn len(&self) -> usize {
         self.0.len()

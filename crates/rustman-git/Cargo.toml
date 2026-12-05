@@ -11,6 +11,7 @@ publish.workspace = true
 rustman-core.workspace = true
 
 git2.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

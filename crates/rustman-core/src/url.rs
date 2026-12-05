@@ -1,5 +1,7 @@
 //! Percent-encoding for URLs and query strings.
 
+use std::ops::Range;
+
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 /// `s` with every byte outside RFC 3986's unreserved set percent-encoded,
@@ -10,30 +12,31 @@ pub fn percent_encode(s: &str) -> String {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
             out.push(char::from(b));
         } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(b >> 4)]));
-            out.push(char::from(HEX[usize::from(b & 0x0f)]));
+            push_escape(&mut out, b);
         }
     }
     out
 }
 
 /// `s` with only the characters that would break query parsing encoded, so
-/// a URL rebuilt from the params table stays readable.
+/// a URL rebuilt from the params table stays readable. Control characters
+/// are encoded too: a URL parser drops tabs and newlines, and trims others
+/// from the ends.
 pub(crate) fn encode_query_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        match c {
-            ' ' => out.push_str("%20"),
-            '&' => out.push_str("%26"),
-            '=' => out.push_str("%3D"),
-            '#' => out.push_str("%23"),
-            '%' => out.push_str("%25"),
-            '+' => out.push_str("%2B"),
+        match u8::try_from(c) {
+            Ok(b) if b.is_ascii_control() || b" &=#%+".contains(&b) => push_escape(&mut out, b),
             _ => out.push(c),
         }
     }
     out
+}
+
+fn push_escape(out: &mut String, b: u8) {
+    out.push('%');
+    out.push(char::from(HEX[usize::from(b >> 4)]));
+    out.push(char::from(HEX[usize::from(b & 0x0f)]));
 }
 
 /// `s` with `+` and `%XX` escapes decoded. A malformed escape, or one that
@@ -88,6 +91,16 @@ fn push_decoded(out: &mut String, bytes: &[u8], escapes: &str) {
     }
 }
 
+/// Where the password of `url`'s `user:password@` is, when it has one.
+pub(crate) fn userinfo_password(url: &str) -> Option<Range<usize>> {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let rest = &url[start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let userinfo = &authority[..authority.rfind('@')?];
+    let colon = userinfo.find(':')?;
+    Some(start + colon + 1..start + userinfo.len())
+}
+
 /// `url` split before its `#fragment`; the second part keeps the `#`.
 pub(crate) fn split_fragment(url: &str) -> (&str, &str) {
     url.split_at(url.find('#').unwrap_or(url.len()))
@@ -113,6 +126,18 @@ mod tests {
     }
 
     #[test]
+    fn query_components_escape_separators_and_control_characters() {
+        assert_eq!(
+            encode_query_component("a b&c=d#e%f+g/é?"),
+            "a%20b%26c%3Dd%23e%25f%2Bg/é?"
+        );
+        assert_eq!(
+            encode_query_component("\tline\r\nend\u{7f}"),
+            "%09line%0D%0Aend%7F"
+        );
+    }
+
+    #[test]
     fn malformed_escapes_stay_literal() {
         assert_eq!(decode_query_component("%zz%4"), "%zz%4");
         assert_eq!(decode_query_component("%ff"), "%ff");
@@ -125,5 +150,14 @@ mod tests {
         assert_eq!(decode_query_component("caf%C3%A9%C3"), "café%C3");
         assert_eq!(decode_query_component("%E2%82%AC%e9x"), "€%e9x");
         assert_eq!(decode_query_component("%41%E9%42"), "A%E9B");
+    }
+
+    #[test]
+    fn control_characters_are_encoded_so_the_url_stays_one_line() {
+        assert_eq!(encode_query_component("a\nb\r\tc"), "a%0Ab%0D%09c");
+        assert_eq!(
+            decode_query_component(&encode_query_component("a\nb")),
+            "a\nb"
+        );
     }
 }

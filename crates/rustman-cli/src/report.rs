@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use rustman_core::run::Run;
+use rustman_core::secrets::redact_url;
 use rustman_core::text::human_size;
 use serde::Serialize;
 
@@ -28,8 +29,9 @@ pub(crate) struct TestOutcome {
 
 impl Outcome {
     /// A request fails when nothing came back, a script failed, its status
-    /// is 400 or more, or one of its tests failed.
-    pub(crate) fn new(name: &str, url: String, run: Run) -> Self {
+    /// is 400 or more, or one of its tests failed. The URL's credentials are
+    /// masked.
+    pub(crate) fn new(name: &str, run: Run) -> Self {
         let response = run.response.unwrap_or_default();
         let error = response.error.or(run.pre_request.error).or(run.tests.error);
         let tests: Vec<TestOutcome> = run
@@ -44,7 +46,7 @@ impl Outcome {
         Self {
             name: name.to_owned(),
             method: run.request.method.as_str(),
-            url,
+            url: redact_url(&run.url),
             status: response.status,
             duration_ms: response.duration_ms,
             size: response.body_size,
@@ -124,6 +126,7 @@ mod tests {
         let request = SavedRequest::new_in("c".into(), "List items".into()).into();
         let run = Run {
             request,
+            url: "https://x.io/items".into(),
             pre_request: ScriptsOutcome::default(),
             response: Some(HttpResponse {
                 status,
@@ -143,7 +146,7 @@ mod tests {
                 ..ScriptsOutcome::default()
             },
         };
-        Outcome::new("List items", "https://x.io/items".into(), run)
+        Outcome::new("List items", run)
     }
 
     fn printed(write: impl Fn(&mut Vec<u8>) -> io::Result<()>) -> String {

@@ -11,25 +11,41 @@ mod yaml;
 pub use registry::{Confidence, FormatRegistry, Importer};
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use rustman_core::domain::collection::{Collection, SavedRequest};
+use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
 use rustman_core::secrets::strip_collection_secrets;
 use serde::{Deserialize, Serialize};
 
-/// The collections an import produced, and what it couldn't carry over,
-/// phrased for the user.
+/// The collections an import produced, the environments holding the
+/// variables they use, and what it couldn't carry over, phrased for the
+/// user.
 #[derive(Debug, Clone, Default)]
 pub struct ImportOutcome {
     pub collections: Vec<ImportedCollection>,
+    /// New and inactive, e.g. a Postman collection's own variables.
+    pub environments: Vec<AppEnvironment>,
     pub warnings: Vec<String>,
+    /// The OpenAPI `operationId` each request was made from, by request id.
+    pub operation_ids: BTreeMap<String, String>,
+}
+
+impl ImportOutcome {
+    /// Logs every warning, past the few a summary has room for.
+    pub fn log_warnings(&self) {
+        for warning in &self.warnings {
+            log::warn!("import: {warning}");
+        }
+    }
 }
 
 impl From<Vec<ImportedCollection>> for ImportOutcome {
     fn from(collections: Vec<ImportedCollection>) -> Self {
         Self {
             collections,
-            warnings: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -40,8 +56,10 @@ pub struct ExportOptions {
     /// Whether credentials go in the file. Off by default, so a file made to
     /// be shared holds none: each bearer token, Basic password, API key
     /// value, JWT secret, Cookie auth string and cookie row value is written
-    /// empty, and so is the value of every credential header row
-    /// ([`CREDENTIAL_HEADERS`](rustman_core::secrets::CREDENTIAL_HEADERS)).
+    /// empty, as is the value of every credential header row
+    /// ([`is_credential_name`](rustman_core::secrets::is_credential_name))
+    /// and of every source header naming no `{{variable}}`, and a URL's
+    /// `user:password@` loses its password.
     /// `"basic_pass": "hunter2"` goes out as `""`, while a value that is only
     /// placeholders, like `"bearer_token": "{{token}}"`, is kept: it names
     /// where the secret is, not the secret. Params are never touched, so a
@@ -124,12 +142,10 @@ pub fn import_collection(text: &str) -> Result<ImportOutcome, String> {
     FormatRegistry::standard().import(text)
 }
 
-/// [`import_collection`] without its warnings, which go to stderr instead.
+/// [`import_collection`] without its warnings, which are logged instead.
 pub fn import_collection_file(text: &str) -> Result<Vec<ImportedCollection>, String> {
     let outcome = import_collection(text)?;
-    for warning in &outcome.warnings {
-        eprintln!("rustman: import: {warning}");
-    }
+    outcome.log_warnings();
     Ok(outcome.collections)
 }
 

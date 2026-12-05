@@ -79,6 +79,7 @@ fn as_copy(state: &AppState, mut imported: ImportedCollection) -> ImportedCollec
     if state.collections.iter().any(|c| c.name == imported.collection.name) {
         imported.collection.name.push_str(" copy");
     }
+    let old_ids = request_ids(&imported);
     imported.collection.id.clone_from(&id);
     for request in &mut imported.requests {
         request.id = fresh();
@@ -88,7 +89,15 @@ fn as_copy(state: &AppState, mut imported: ImportedCollection) -> ImportedCollec
     for group in &mut imported.groups {
         remint(group, &id, true, &id);
     }
+    let renamed = old_ids.into_iter().zip(request_ids(&imported)).collect();
+    if let Some(source) = &mut imported.collection.source {
+        source.rekey_operations(&renamed);
+    }
     imported
+}
+
+fn request_ids(collection: &ImportedCollection) -> Vec<String> {
+    collection.all_requests().iter().map(|r| r.id.clone()).collect()
 }
 
 fn remint(group: &mut ImportedGroup, parent_id: &str, parent_is_collection: bool, collection_id: &str) {

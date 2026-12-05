@@ -164,7 +164,7 @@ fn bench_history_open() {
             storage::history_entry(&conn, &entry.id).unwrap()
         });
         time(&format!("open {label}: update (opens the tab)"), || {
-            let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(loaded))));
+            let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(loaded.map(Box::new)))));
         });
         frames.frame(&format!("open {label}: first frame"), &state);
         frames.frame(&format!("open {label}: second frame"), &state);

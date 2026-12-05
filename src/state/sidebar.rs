@@ -5,6 +5,7 @@ use std::time::Instant;
 use crate::domain::collection::SavedRequest;
 use crate::domain::environment::AppEnvironment;
 use crate::domain::group::ImportedCollection;
+use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
 use crate::ui::sidebar::collections::TreeCache;
 use crate::ui::sidebar::history::HistoryCache;
@@ -129,11 +130,11 @@ pub struct Undo {
 #[derive(Debug, Clone)]
 pub enum Deleted {
     /// A request, where it was in its collection, and the tabs it was open
-    /// in with their modified flags.
+    /// in.
     Request {
         request: Box<SavedRequest>,
         index: usize,
-        tabs: Vec<(String, bool)>,
+        tabs: Vec<String>,
     },
     Environment {
         env: AppEnvironment,
@@ -206,7 +207,7 @@ pub struct SidebarState {
     /// Last row pressed and when, for double-click-to-rename.
     pub last_press: Option<(String, Instant)>,
     pub env_editing: Option<String>,
-    pub env_edit_rows: Vec<(String, String)>,
+    pub env_edit_rows: Vec<KeyValue>,
     pub collapsed: bool,
     /// Collection names for files a pending commit deletes, from the last commit.
     pub git_removed_names: HashMap<String, String>,
@@ -214,6 +215,9 @@ pub struct SidebarState {
     /// view refreshes it when the workspace fingerprint changes, wherever
     /// the change came from.
     pub tree_cache: RefCell<TreeCache>,
+    /// How far the collections tree is scrolled; it builds only the rows
+    /// near there.
+    pub tree_scroll: f32,
     pub history_cache: RefCell<HistoryCache>,
     pub folder_dialog: Option<FolderDialog>,
     pub confirm_delete: Option<PendingDelete>,
@@ -236,28 +240,31 @@ impl SidebarState {
             return;
         };
         let mut seen = HashSet::new();
-        self.env_edit_rows.retain_mut(|(key, value)| {
-            let key = key.trim();
+        self.env_edit_rows.retain_mut(|row| {
+            let key = row.key.trim();
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            env.variables.get(key).inspect(|stored| value.clone_from(stored)).is_some()
+            env.variables.get(key).inspect(|stored| row.value.clone_from(stored)).is_some()
         });
-        let mut added: Vec<(String, String)> = env
-            .variables
-            .iter()
-            .filter(|(key, _)| !seen.contains(key.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        added.sort();
+        let added = variable_rows(env.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
         self.env_edit_rows.extend(added);
     }
 }
 
+/// Editor rows for `variables`, sorted by name.
+pub fn variable_rows<'a>(variables: impl Iterator<Item = (&'a String, &'a String)>) -> Vec<KeyValue> {
+    let mut rows: Vec<KeyValue> = variables
+        .map(|(key, value)| KeyValue { key: key.clone(), value: value.clone(), ..KeyValue::new_empty() })
+        .collect();
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    rows
+}
+
 /// Whether row `index` repeats the key of an earlier row, which wins.
-pub fn shadowed(rows: &[(String, String)], index: usize) -> bool {
-    let key = rows[index].0.trim();
-    !key.is_empty() && rows[..index].iter().any(|(k, _)| k.trim() == key)
+pub fn shadowed(rows: &[KeyValue], index: usize) -> bool {
+    let key = rows[index].key.trim();
+    !key.is_empty() && rows[..index].iter().any(|r| r.key.trim() == key)
 }
 
 impl Default for SidebarState {
@@ -274,6 +281,7 @@ impl Default for SidebarState {
             collapsed: false,
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),
+            tree_scroll: 0.0,
             history_cache: RefCell::default(),
             folder_dialog: None,
             confirm_delete: None,

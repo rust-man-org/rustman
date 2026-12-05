@@ -1,39 +1,17 @@
-use base64::{Engine as _, engine::general_purpose};
-use reqwest::header::{AUTHORIZATION, COOKIE, HeaderName, HeaderValue};
+use reqwest::header::{HeaderName, HeaderValue};
 use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::ApiKeyLocation;
-use rustman_core::jwt::make_jwt;
 
 use crate::error::SendError;
 
-/// The header `auth` adds. Auth whose fields are empty adds no header,
-/// rather than an empty `Bearer `.
+/// The header `auth` adds, as [`Auth::header`] spells it.
 pub(crate) fn auth_header(
-    auth: Auth<String>,
+    auth: &Auth<String>,
 ) -> Result<Option<(HeaderName, HeaderValue)>, SendError> {
-    let header = match auth {
-        Auth::Bearer { token } if !token.is_empty() => (AUTHORIZATION, format!("Bearer {token}")),
-        Auth::Basic { user, pass } if !user.is_empty() => {
-            let encoded = general_purpose::STANDARD.encode(format!("{user}:{pass}"));
-            (AUTHORIZATION, format!("Basic {encoded}"))
-        }
-        Auth::ApiKey {
-            name,
-            value,
-            location: ApiKeyLocation::Header,
-        } if !name.is_empty() && !value.is_empty() => {
-            let header = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| SendError::ApiKeyHeader(name))?;
-            (header, value)
-        }
-        Auth::Cookie { cookies } if !cookies.is_empty() => (COOKIE, cookies),
-        Auth::Jwt { secret, subject } if !secret.is_empty() => (
-            AUTHORIZATION,
-            format!("Bearer {}", make_jwt(&subject, &secret)),
-        ),
-        _ => return Ok(None),
+    let Some((name, value)) = auth.header() else {
+        return Ok(None);
     };
-    let (name, value) = header;
+    let name = HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| SendError::ApiKeyHeader(name.to_owned()))?;
     match HeaderValue::try_from(value) {
         Ok(value) => Ok(Some((name, value))),
         Err(_) => Err(SendError::HeaderValue(name.as_str().to_owned())),
@@ -70,7 +48,7 @@ mod tests {
         ]);
         let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         let header = |req: &SavedRequest| {
-            auth_header(req.resolve(Some(&env)).auth)
+            auth_header(&req.resolve(Some(&env)).auth)
                 .unwrap()
                 .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_owned()))
         };
@@ -101,7 +79,7 @@ mod tests {
         req.bearer_token = "{{missing}}".to_owned();
         let empty = env_with(&[("missing", "")]);
         assert!(
-            auth_header(req.resolve(Some(&empty)).auth)
+            auth_header(&req.resolve(Some(&empty)).auth)
                 .unwrap()
                 .is_none()
         );
@@ -112,9 +90,21 @@ mod tests {
         let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         req.auth_type = AuthType::ApiKey;
         req.api_key_name = "X-Api-Key".to_owned();
-        assert!(auth_header(req.resolve(None).auth).unwrap().is_none());
+        assert!(auth_header(&req.resolve(None).auth).unwrap().is_none());
         req.api_key_value = "k".to_owned();
-        assert!(auth_header(req.resolve(None).auth).unwrap().is_some());
+        assert!(auth_header(&req.resolve(None).auth).unwrap().is_some());
+    }
+
+    #[test]
+    fn basic_auth_with_an_empty_user_is_sent() {
+        let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
+        req.auth_type = AuthType::Basic;
+        req.basic_pass = "PAT".to_owned();
+        let (name, value) = auth_header(&req.resolve(None).auth).unwrap().unwrap();
+        assert_eq!(
+            (name.as_str(), value.to_str().unwrap()),
+            ("authorization", "Basic OlBBVA==")
+        );
     }
 
     #[test]
@@ -122,7 +112,9 @@ mod tests {
         let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         req.auth_type = AuthType::Bearer;
         req.bearer_token = "secret\nvalue".to_owned();
-        let err = auth_header(req.resolve(None).auth).unwrap_err().to_string();
+        let err = auth_header(&req.resolve(None).auth)
+            .unwrap_err()
+            .to_string();
         assert_eq!(err, "Invalid value for header authorization");
     }
 }

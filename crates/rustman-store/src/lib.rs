@@ -33,7 +33,8 @@ use serde::de::DeserializeOwned;
 
 use crate::error::DbError;
 
-pub use data_dir::{AppData, DataDirLock, ReadOnly, open_app_data};
+pub use data_dir::{AppData, DataDirLock, ReadOnly, create_private_dir, open_app_data};
+pub use rows::take_skipped_rows;
 pub use rusqlite::Connection;
 pub use schema::open;
 pub use sqlite::SqliteStore;

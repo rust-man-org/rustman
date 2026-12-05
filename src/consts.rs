@@ -42,6 +42,13 @@ pub const VIEWER_PAGE_BYTES: usize = 512 * 1024;
 /// which costs layout time per line regardless of total size.
 pub const VIEWER_PAGE_LINES: usize = 50_000;
 
+/// Largest text that replaces the whole request body (Format, comment
+/// toggling) through the editor's select-all + paste. The paste keeps both
+/// texts in the editor's history and re-wraps every line on the UI thread —
+/// a visible freeze for megabytes — so a larger one rebuilds the editor
+/// behind an undo checkpoint instead.
+pub const BODY_PASTE_LIMIT: usize = 256 * 1024;
+
 /// Hover tooltips only pop when a label overshoots its budget by more than
 /// this. Kills boundary flicker where width estimates disagree with reality
 /// by a few px.
@@ -63,3 +70,9 @@ pub const LABEL_RENDER_LIMIT: usize = 8192;
 /// shaping while open. Copy still takes the full command — only the display
 /// is capped, with a note saying how much more the copy carries.
 pub const EXPORT_PREVIEW_BYTES: usize = 32 * 1024;
+
+/// Bytes of script output shown in the response console. The console is a
+/// word-wrapping text editor, so one `print(response.text())` of a large
+/// body would freeze it. Copy still takes the whole log; the display ends
+/// with a note saying how much more it carries.
+pub const CONSOLE_BYTES: usize = 64 * 1024;

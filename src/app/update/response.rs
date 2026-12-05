@@ -3,7 +3,7 @@ use iced::{Task, clipboard};
 use crate::app::AppState;
 use crate::domain::response::HttpResponse;
 use crate::message::{Message, ResponseMsg, ResponseTab};
-use crate::services::format;
+use crate::services::format::{self, BodySearch};
 use crate::state::tabs::{RequestTabState, editor_message_edits_content};
 
 pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
@@ -208,35 +208,46 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
         }
         ResponseMsg::SearchOpen => {
             let tab = state.tabs.active_tab_mut();
+            if tab.is_loading || tab.response.as_ref().is_none_or(|r| r.error.is_some()) {
+                return Task::none();
+            }
             tab.active_response_tab = ResponseTab::Body;
             return open_search(tab);
         }
         ResponseMsg::SearchClose => return close_search(state.tabs.active_tab_mut()),
         ResponseMsg::SearchQueryChanged(query) => {
             let tab = state.tabs.active_tab_mut();
-            // Refine in place: keep the current match while it still
-            // matches, else move to the next one after it (or after the
-            // cursor when there is none yet) — not back to the top.
-            let anchor = search_anchor(tab);
-            tab.viewer_search.set_query(&tab.viewer_full, &query);
-            if tab.viewer_search.select_from(anchor).is_some() {
-                return reveal_current(tab);
+            if tab.viewer_full.len() <= format::SEARCH_AS_YOU_TYPE_BYTES {
+                return refine_search(tab, |search, text| search.set_query(text, &query));
+            }
+            let edit = tab.viewer_search.defer_query(&query);
+            let tab_id = tab.id.clone();
+            return Task::perform(async { tokio::time::sleep(format::SEARCH_SETTLE).await }, move |()| {
+                Message::Response(ResponseMsg::SearchSettled { tab_id, edit })
+            });
+        }
+        ResponseMsg::SearchSettled { tab_id, edit } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.viewer_search.unscanned == Some(edit)
+            {
+                return refine_search(tab, BodySearch::rescan);
             }
         }
         ResponseMsg::SearchToggleCase => {
-            let tab = state.tabs.active_tab_mut();
-            let anchor = search_anchor(tab);
-            tab.viewer_search.toggle_case(&tab.viewer_full);
-            if tab.viewer_search.select_from(anchor).is_some() {
-                return reveal_current(tab);
-            }
+            return refine_search(state.tabs.active_tab_mut(), BodySearch::toggle_case);
         }
         ResponseMsg::SearchNext => return step_search(state.tabs.active_tab_mut(), true),
         ResponseMsg::SearchPrev => return step_search(state.tabs.active_tab_mut(), false),
         ResponseMsg::ConsoleEdited(action) => {
-            let tab = state.tabs.active_tab_mut();
-            tab.console_editor.perform(action);
+            if !action.is_edit() {
+                state.tabs.active_tab_mut().console_editor.perform(action);
+            }
         }
+        ResponseMsg::CopyConsole => {
+            state.status_message = Some("Copied!".to_owned());
+            return clipboard::write::<Message>(crate::state::console::full_text(&state.tabs.active_tab().script_logs));
+        }
+        ResponseMsg::ClearConsole => state.tabs.active_tab_mut().set_script_logs(Vec::new()),
     }
     Task::none()
 }
@@ -273,8 +284,24 @@ fn close_search(tab: &mut RequestTabState) -> Task<Message> {
         .map(|m| Message::Response(ResponseMsg::ViewerEdited(m)))
 }
 
-/// Next/previous match across all pages, wrapping at either end.
+/// Rescan with `rescan`, refining in place: keep the current match while it
+/// still matches, else move to the next one after it (or after the cursor
+/// when there is none yet) — not back to the top.
+fn refine_search(tab: &mut RequestTabState, rescan: impl FnOnce(&mut BodySearch, &str)) -> Task<Message> {
+    let anchor = search_anchor(tab);
+    rescan(&mut tab.viewer_search, &tab.viewer_full);
+    if tab.viewer_search.select_from(anchor).is_some() {
+        return reveal_current(tab);
+    }
+    Task::none()
+}
+
+/// Next/previous match across all pages, wrapping at either end. A query
+/// still waiting for its scan lands on its first match instead.
 fn step_search(tab: &mut RequestTabState, forward: bool) -> Task<Message> {
+    if tab.viewer_search.unscanned.is_some() {
+        return refine_search(tab, BodySearch::rescan);
+    }
     let anchor = viewer_cursor_offset(tab);
     if tab.viewer_search.step(forward, anchor).is_none() {
         return Task::none();
@@ -427,13 +454,24 @@ mod body_search_tests {
         let body = format!(
             "[\n{filler}  {{\"€\": \"Needle one\"}},\n{filler}{filler}  {{\"€\": \"needle two\"}}\n]"
         );
-        state.tabs.active_tab_mut().set_viewer_content(&body, true);
+        let tab = state.tabs.active_tab_mut();
+        tab.response = Some(HttpResponse::default());
+        tab.set_viewer_content(body.clone(), true);
         assert!(state.tabs.active_tab().viewer_page_count() >= 3);
         (state, dir, body)
     }
 
     fn send(state: &mut AppState, msg: ResponseMsg) {
         let _ = handle(state, msg);
+    }
+
+    /// Types `query` into the find bar, then pauses so it gets scanned.
+    fn search_for(state: &mut AppState, query: &str) {
+        send(state, ResponseMsg::SearchQueryChanged(query.into()));
+        let tab = state.tabs.active_tab();
+        if let Some(edit) = tab.viewer_search.unscanned {
+            send(state, ResponseMsg::SearchSettled { tab_id: tab.id.clone(), edit });
+        }
     }
 
     /// What the viewer has selected, read back from its page buffer: the
@@ -462,7 +500,7 @@ mod body_search_tests {
     fn matches_on_other_pages_are_found_and_navigated_with_wraparound() {
         let (mut state, _dir, body) = paged_state();
         send(&mut state, ResponseMsg::SearchOpen);
-        send(&mut state, ResponseMsg::SearchQueryChanged("NEEDLE".into()));
+        search_for(&mut state, "NEEDLE");
 
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 2, "both pages searched");
@@ -495,13 +533,13 @@ mod body_search_tests {
     fn case_toggle_and_no_results() {
         let (mut state, _dir, _) = paged_state();
         send(&mut state, ResponseMsg::SearchOpen);
-        send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
+        search_for(&mut state, "needle");
         send(&mut state, ResponseMsg::SearchToggleCase);
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 1, "only the lowercase one");
         assert_eq!(selected_word(tab, 6), "needle");
 
-        send(&mut state, ResponseMsg::SearchQueryChanged("absent".into()));
+        search_for(&mut state, "absent");
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("No results"));
         send(&mut state, ResponseMsg::SearchNext); // must be a harmless no-op
@@ -513,11 +551,11 @@ mod body_search_tests {
     fn new_viewer_content_resets_the_search() {
         let (mut state, _dir, _) = paged_state();
         send(&mut state, ResponseMsg::SearchOpen);
-        send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
+        search_for(&mut state, "needle");
         assert!(state.tabs.active_tab().viewer_search.current.is_some());
 
         let tab = state.tabs.active_tab_mut();
-        tab.set_viewer_content("{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}", true);
+        tab.set_viewer_content("{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}".to_owned(), true);
         assert_eq!(tab.viewer_search.current, None);
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("3 results"));
         assert_eq!(tab.viewer_page, 0);
@@ -530,6 +568,7 @@ mod body_search_tests {
             ResponseMsg::SearchOpen,
             ResponseMsg::SearchClose,
             ResponseMsg::SearchQueryChanged("x".into()),
+            ResponseMsg::SearchSettled { tab_id: "t".into(), edit: 1 },
             ResponseMsg::SearchToggleCase,
             ResponseMsg::SearchNext,
             ResponseMsg::SearchPrev,
@@ -538,12 +577,72 @@ mod body_search_tests {
         }
     }
 
+    /// Typing over a body too big to scan per keystroke only stores the
+    /// query; the scan runs once, for the last edit, when typing settles —
+    /// or at once when Enter asks for a match.
+    #[test]
+    fn a_large_body_is_scanned_once_typing_settles() {
+        let (mut state, _dir, _) = paged_state();
+        assert!(state.tabs.active_tab().viewer_full.len() > format::SEARCH_AS_YOU_TYPE_BYTES);
+        send(&mut state, ResponseMsg::SearchOpen);
+        send(&mut state, ResponseMsg::SearchQueryChanged("n".into()));
+        let first = state.tabs.active_tab().viewer_search.unscanned.expect("deferred");
+        send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
+        let tab_id = state.tabs.active_tab().id.clone();
+
+        let search = &state.tabs.active_tab().viewer_search;
+        assert_eq!(search.query, "needle", "the field shows what was typed");
+        assert!(search.matches.is_empty(), "nothing scanned yet");
+        assert_eq!(search.counter(), None, "no stale count while typing");
+
+        send(&mut state, ResponseMsg::SearchSettled { tab_id: tab_id.clone(), edit: first });
+        assert!(state.tabs.active_tab().viewer_search.matches.is_empty(), "a superseded edit is not scanned");
+
+        send(&mut state, ResponseMsg::SearchNext);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.viewer_search.matches.len(), 2);
+        assert_eq!(tab.viewer_search.counter().as_deref(), Some("1 / 2"), "Enter lands on the first match");
+        assert_eq!(selected_word(tab, 6), "Needle");
+
+        assert_eq!(state.tabs.active_tab().viewer_search.unscanned, None);
+        send(&mut state, ResponseMsg::SearchSettled { tab_id, edit: first + 1 });
+        assert_eq!(state.tabs.active_tab().viewer_search.counter().as_deref(), Some("1 / 2"), "a late settle changes nothing");
+    }
+
+    #[test]
+    fn a_small_body_is_searched_as_you_type() {
+        let (mut state, _dir, _) = paged_state();
+        state.tabs.active_tab_mut().set_viewer_content("{\"needle\": 1}".to_owned(), true);
+        send(&mut state, ResponseMsg::SearchOpen);
+        send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
+        let search = &state.tabs.active_tab().viewer_search;
+        assert_eq!(search.unscanned, None);
+        assert_eq!(search.counter().as_deref(), Some("1 / 1"));
+    }
+
+    /// Ctrl+F reaches the app only when no editor took it; without a
+    /// response there is nothing to search.
+    #[test]
+    fn search_opens_only_over_a_response() {
+        let (mut state, _dir, _) = paged_state();
+        state.tabs.active_tab_mut().response = None;
+        send(&mut state, ResponseMsg::SearchOpen);
+        assert!(!state.tabs.active_tab().viewer_search.open);
+
+        state.tabs.active_tab_mut().response = Some(HttpResponse::default());
+        state.tabs.active_tab_mut().active_response_tab = ResponseTab::Headers;
+        send(&mut state, ResponseMsg::SearchOpen);
+        let tab = state.tabs.active_tab();
+        assert!(tab.viewer_search.open);
+        assert_eq!(tab.active_response_tab, ResponseTab::Body);
+    }
+
     /// Alt+↑/↓, Shift+Alt+↑/↓ and Ctrl+/ edit lines in a code editor; the
     /// viewer shows the response, and Copy body copies what it shows.
     #[test]
     fn line_shortcuts_leave_the_response_as_received() {
         let (mut state, _dir, _) = paged_state();
-        state.tabs.active_tab_mut().set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}", true);
+        state.tabs.active_tab_mut().set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), true);
         let shown = state.tabs.active_tab().response_editor.content();
         for msg in [
             EditorMessage::MoveLineDown,
@@ -556,5 +655,35 @@ mod body_search_tests {
             send(&mut state, ResponseMsg::ViewerEdited(msg.clone()));
             assert_eq!(state.tabs.active_tab().response_editor.content(), shown, "{msg:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod console_tests {
+    use iced::widget::text_editor::{Action, Edit};
+    use rustman_core::script::{ScriptLog, ScriptSource};
+
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn the_console_selects_but_never_edits_and_clear_empties_it() {
+        let dir = TempDir::new("console");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let logs = vec![ScriptLog { source: ScriptSource::Test, text: "hi".into() }];
+        state.tabs.active_tab_mut().set_script_logs(logs.clone());
+
+        for action in [Action::SelectAll, Action::Edit(Edit::Insert('x')), Action::Edit(Edit::Delete)] {
+            let _ = handle(&mut state, ResponseMsg::ConsoleEdited(action));
+        }
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.console_editor.text(), "[test] hi");
+        assert_eq!(tab.console_editor.selection().as_deref(), Some("[test] hi"), "Ctrl+A still selects");
+        assert_eq!(tab.script_logs, logs);
+
+        let _ = handle(&mut state, ResponseMsg::ClearConsole);
+        let tab = state.tabs.active_tab();
+        assert!(tab.script_logs.is_empty());
+        assert_eq!(tab.console_editor.text(), "");
     }
 }

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use rustman_core::domain::{
     collection::{Collection, SavedRequest},
+    environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
@@ -23,6 +24,8 @@ struct PostmanCollection {
     item: Vec<PostmanItem>,
     /// Inherited by every folder and request that doesn't set its own.
     auth: Option<PostmanAuth>,
+    /// The collection's variables, read by [`variables`].
+    variable: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +172,8 @@ struct PostmanUrlObject {
     /// Segments, each a string or a `{"value": …}` object, or one string.
     path: Option<Value>,
     query: Option<Vec<PostmanParam>>,
+    /// The values of `:name` path segments, read by [`variables`].
+    variable: Option<Value>,
 }
 
 impl PostmanUrlObject {
@@ -322,25 +327,62 @@ impl AuthSettings {
             Self::List(list) => list.iter().find(|s| s.key == key).map(|s| &s.value),
             Self::Map(map) => map.get(key),
         };
-        match value? {
-            Value::Null => None,
-            Value::String(text) => Some(text.clone()),
-            other => Some(other.to_string()),
-        }
+        value_text(value?)
     }
+}
+
+/// A setting or variable value as text: numbers and booleans in their JSON
+/// spelling, and `null` as nothing.
+fn value_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// The enabled `(key, value)` pairs of a `variable` list. An entry without a
+/// key, or a list that isn't one, is skipped rather than failing the import.
+fn variables(list: Option<&Value>) -> Vec<(String, String)> {
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|v| !v.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|v| {
+            let key = v
+                .get("key")
+                .or_else(|| v.get("id"))
+                .and_then(Value::as_str)?;
+            let value = v.get("value").and_then(value_text).unwrap_or_default();
+            (!key.is_empty()).then(|| (key.to_owned(), value))
+        })
+        .collect()
 }
 
 // ── Import ────────────────────────────────────────────────────────────────────
 
 /// A v2.0 or v2.1 collection file, with warnings for what it held that
-/// Rustman can't represent.
+/// Rustman can't represent. The collection's variables come as an
+/// environment named after it.
 pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
         serde_json::from_str(json).map_err(|e| format!("Invalid Postman JSON: {e}"))?;
+    let variables = variables(file.variable.as_ref());
     let (collection, warnings) = convert(file);
+    let environments = (!variables.is_empty())
+        .then(|| AppEnvironment {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: collection.collection.name.clone(),
+            variables: variables.into_iter().collect(),
+            is_active: false,
+        })
+        .into_iter()
+        .collect();
     Ok(ImportOutcome {
         collections: vec![collection],
+        environments,
         warnings,
+        ..ImportOutcome::default()
     })
 }
 
@@ -484,7 +526,8 @@ impl Importer {
 }
 
 /// The URL and its params table. A query given as `url.query` moves into the
-/// table and out of the URL, so it isn't sent twice.
+/// table and out of the URL, so it isn't sent twice, and each path variable
+/// is filled in, as Postman sends it.
 fn url_and_params(url: Option<&PostmanUrl>) -> (String, Vec<KeyValue>) {
     let object = match url {
         None => return (String::new(), Vec::new()),
@@ -502,7 +545,37 @@ fn url_and_params(url: Option<&PostmanUrl>) -> (String, Vec<KeyValue>) {
         Some(i) if !params.is_empty() => raw[..i].to_owned(),
         _ => raw,
     };
-    (url, params)
+    let path_variables = variables(object.variable.as_ref());
+    (with_path_variables(&url, &path_variables), params)
+}
+
+/// `url` with each `/:name` path segment that `variables` names replaced by
+/// its value, or by `{{name}}` when it has none, so an environment can fill
+/// it in.
+fn with_path_variables(url: &str, variables: &[(String, String)]) -> String {
+    let path_end = url.find(['?', '#']).unwrap_or(url.len());
+    let (path, rest) = url.split_at(path_end);
+    let mut out = String::with_capacity(url.len());
+    for (i, segment) in path.split('/').enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        let value = segment
+            .strip_prefix(':')
+            .filter(|_| i > 0)
+            .and_then(|name| variables.iter().find(|(key, _)| key == name));
+        match value {
+            Some((name, value)) if value.is_empty() => {
+                out.push_str("{{");
+                out.push_str(name);
+                out.push_str("}}");
+            }
+            Some((_, value)) => out.push_str(value),
+            None => out.push_str(segment),
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn key_value(key: &str, value: &str, disabled: bool) -> KeyValue {
@@ -1122,8 +1195,55 @@ mod import_export_tests {
         assert_eq!(request(&ic, "Update cart note").method, HttpMethod::Put);
         assert_eq!(
             request(&ic, "Upload product image").url,
-            "{{base_url}}/products/:id/images",
-            "path variables stay in the URL"
+            "{{base_url}}/products/42/images",
+            "a path variable takes its value"
+        );
+    }
+
+    #[test]
+    fn collection_variables_import_as_an_environment() {
+        let outcome = import(&fixture("postman-v2.1-storefront.json")).unwrap();
+        let [env] = outcome.environments.as_slice() else {
+            panic!("{:?}", outcome.environments);
+        };
+        assert_eq!(env.name, outcome.collections[0].collection.name);
+        assert!(!env.is_active);
+        let mut vars: Vec<(&str, &str)> = env
+            .variables
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        vars.sort_unstable();
+        assert_eq!(
+            vars,
+            [("base_url", "https://api.example.com/v1"), ("token", "")]
+        );
+
+        let outcome = import(
+            r#"{"info": {"name": "c"}, "item": [], "variable": [
+                {"key": "n", "value": 3}, {"key": "off", "value": "x", "disabled": true},
+                {"value": "keyless"}, "junk"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome.environments[0].variables,
+            [("n".to_owned(), "3".to_owned())].into()
+        );
+        let outcome = import(r#"{"info": {"name": "c"}, "item": [], "variable": {}}"#).unwrap();
+        assert!(outcome.environments.is_empty());
+    }
+
+    #[test]
+    fn path_variables_take_their_values_or_become_placeholders() {
+        let ic = import_one(
+            r#"{"info": {"name": "c"}, "item": [{"name": "r", "request": {"method": "GET",
+                "url": {"raw": "http://localhost:3000/users/:id/posts/:post/:other?q=1",
+                        "query": [{"key": "q", "value": "1"}],
+                        "variable": [{"key": "id", "value": "7"}, {"key": "post"}]}}}]}"#,
+        );
+        assert_eq!(
+            ic.requests[0].url,
+            "http://localhost:3000/users/7/posts/{{post}}/:other"
         );
     }
 

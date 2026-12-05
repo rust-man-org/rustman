@@ -151,20 +151,22 @@ fn problem(bytes: &[u8], marker: &str, error: &serde_json::Error) -> FileProblem
     }
 }
 
+/// Whether the collection `id` can have a file in a working tree. One that
+/// can't is never written, so its absence there is no deletion.
+pub fn is_trackable(id: &str) -> bool {
+    id != GLOBAL_SCRIPT_STEM && is_valid_collection_id(id)
+}
+
 /// The collection id `path` would hold, if its name is one Rustman writes.
 fn collection_stem(path: &Path) -> Option<&str> {
-    let stem = path
-        .file_name()?
-        .to_str()?
-        .strip_suffix(".json")
-        .filter(|stem| *stem != GLOBAL_SCRIPT_STEM)?;
-    is_valid_collection_id(stem).then_some(stem)
+    let stem = path.file_name()?.to_str()?.strip_suffix(".json")?;
+    is_trackable(stem).then_some(stem)
 }
 
 /// `{id}.json` directly in `workdir`; `None` for an id that is not a plain
 /// file name, which could otherwise point anywhere on disk.
 fn collection_path(workdir: &Path, id: &str) -> Option<PathBuf> {
-    if id == GLOBAL_SCRIPT_STEM || !is_valid_collection_id(id) {
+    if !is_trackable(id) {
         return None;
     }
     let path = workdir.join(format!("{id}.json"));
@@ -382,8 +384,10 @@ mod tests {
             collection_path(workdir, "col-1"),
             Some(PathBuf::from("/repo/col-1.json"))
         );
+        assert!(is_trackable("col-1"));
         for id in ["../../x", "/etc/cron.d/x", "a/b", "..", "", "global", "con"] {
             assert_eq!(collection_path(workdir, id), None, "{id:?}");
+            assert!(!is_trackable(id), "{id:?}");
         }
     }
 }

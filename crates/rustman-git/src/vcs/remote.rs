@@ -211,7 +211,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<St
         if let Some(mut pipe) = pipe
             && let Err(e) = pipe.read_to_end(&mut bytes)
         {
-            eprintln!("rustman: reading git's output failed: {e}");
+            log::warn!("reading git's output failed: {e}");
         }
         String::from_utf8_lossy(&bytes).into_owned()
     })

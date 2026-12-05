@@ -13,11 +13,11 @@ use crate::ui::components::Surface;
 use crate::ui::components::{field, scroll};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, LINE_MD, LINE_SM, MONO, ROW_HEIGHT, SPACE_LG,
+    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, LINE_MD, MONO, ROW_HEIGHT, SPACE_LG,
     SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, line,
 };
 
-use super::{Dialog, MEDIUM, cancel, confirm, label, panel, title};
+use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
 
 /// One level of nesting in the location list.
 const INDENT: f32 = ICON_LG + SPACE_XS;
@@ -88,10 +88,7 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
 /// `body`, then `hint` under it when a location is still missing.
 fn with_hint<'a>(t: &'a Tokens, body: iced::widget::Column<'a, Message>, hint: Option<&'static str>) -> iced::widget::Column<'a, Message> {
     match hint {
-        Some(hint) => body.push(
-            container(text(hint).size(TEXT_SM).line_height(line(LINE_SM)).color(t.on_raised.text_muted))
-                .padding(Padding { top: SPACE_XS + 2.0, ..Padding::ZERO }),
-        ),
+        Some(hint) => body.push(note(hint, t.on_raised.text_muted)),
         None => body,
     }
 }
@@ -134,7 +131,7 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
     .view(t)
 }
 
-fn name_field<'a>(t: &'a Tokens, placeholder: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
+pub(super) fn name_field<'a>(t: &'a Tokens, placeholder: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
     text_input(placeholder, value)
         .size(TEXT_MD)
         .line_height(line(LINE_MD))

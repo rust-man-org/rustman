@@ -43,6 +43,18 @@ pub fn is_only_placeholders(text: &str) -> bool {
     any && rest.trim().is_empty()
 }
 
+/// Whether `text` holds a `{{name}}` placeholder.
+pub fn has_placeholder(text: &str) -> bool {
+    let mut rest = text;
+    while let Some((span, name)) = next_placeholder(rest) {
+        if !name.is_empty() {
+            return true;
+        }
+        rest = &rest[span.end..];
+    }
+    false
+}
+
 /// Where the first `{{name}}` in `text` is, and its name, trimmed.
 fn next_placeholder(text: &str) -> Option<(Range<usize>, &str)> {
     let mut from = 0;

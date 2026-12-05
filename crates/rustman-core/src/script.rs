@@ -65,6 +65,34 @@ pub trait ScriptHost {
     fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError>;
 }
 
+/// Which script ran: a phase's global script or the request's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptSource {
+    GlobalPreRequest,
+    PreRequest,
+    GlobalTest,
+    Test,
+}
+
+impl ScriptSource {
+    /// "Global pre-request script", as its errors name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GlobalPreRequest => "Global pre-request script",
+            Self::PreRequest => "Pre-request script",
+            Self::GlobalTest => "Global test script",
+            Self::Test => "Test script",
+        }
+    }
+}
+
+/// A line a script printed, and the script that printed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptLog {
+    pub source: ScriptSource,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResult {
     pub name: String,
@@ -79,7 +107,8 @@ pub struct ScriptsOutcome {
     /// The body last set, to send instead of the request's.
     pub body: Option<String>,
     pub tests: Vec<TestResult>,
-    pub logs: Vec<String>,
+    /// What the scripts printed, a failed script's earlier ones included.
+    pub logs: Vec<ScriptLog>,
     /// Whether a script changed the environment, which then needs saving.
     pub env_changed: bool,
     /// `"<script> error: <why>"` for the script that failed. The scripts
@@ -215,8 +244,11 @@ fn run_pre_request(
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
     let scripts = [
-        ("Global pre-request script", global),
-        ("Pre-request script", request.scripts.pre_request.as_str()),
+        (ScriptSource::GlobalPreRequest, global),
+        (
+            ScriptSource::PreRequest,
+            request.scripts.pre_request.as_str(),
+        ),
     ];
     run_scripts(host, &scripts, env, |done, env| {
         if done.headers.is_empty() && done.body.is_none() {
@@ -238,8 +270,8 @@ pub fn run_tests(
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
     let scripts = [
-        ("Global test script", global),
-        ("Test script", request.scripts.test.as_str()),
+        (ScriptSource::GlobalTest, global),
+        (ScriptSource::Test, request.scripts.test.as_str()),
     ];
     // As sent, before a test script changes a variable it was sent with.
     let sent = Sent::of(request, env.as_deref());
@@ -253,16 +285,16 @@ pub fn run_tests(
 /// left it.
 fn run_scripts(
     host: &impl ScriptHost,
-    scripts: &[(&str, &str)],
+    scripts: &[(ScriptSource, &str)],
     mut env: Option<&mut AppEnvironment>,
     mut input: impl FnMut(&ScriptsOutcome, Option<&AppEnvironment>) -> ScriptInput,
 ) -> ScriptsOutcome {
     let mut outcome = ScriptsOutcome::default();
-    for (label, source) in scripts.iter().filter(|(_, s)| !s.trim().is_empty()) {
+    for &(script, source) in scripts.iter().filter(|(_, s)| !s.trim().is_empty()) {
         let effects = match host.run(source, input(&outcome, env.as_deref())) {
             Ok(effects) => effects,
             Err(e) => {
-                outcome.error = Some(format!("{label} error: {e}"));
+                outcome.error = Some(format!("{} error: {e}", script.label()));
                 break;
             }
         };
@@ -277,7 +309,10 @@ fn run_scripts(
                 Effect::SetHeader { name, value } => outcome.headers.push((name, value)),
                 Effect::SetBody(body) => outcome.body = Some(body),
                 Effect::Test { name, passed } => outcome.tests.push(TestResult { name, passed }),
-                Effect::Log(text) => outcome.logs.push(text),
+                Effect::Log(text) => outcome.logs.push(ScriptLog {
+                    source: script,
+                    text,
+                }),
             }
         }
     }
@@ -535,7 +570,13 @@ pub(crate) mod tests {
             "the global script saw the typed body"
         );
         assert!(outcome.env_changed && outcome.error.is_none());
-        assert_eq!(outcome.logs, ["hi"]);
+        assert_eq!(
+            outcome.logs,
+            [ScriptLog {
+                source: ScriptSource::GlobalPreRequest,
+                text: "hi".into()
+            }]
+        );
         assert_eq!(env.variables["token"], "new");
     }
 
@@ -569,6 +610,32 @@ pub(crate) mod tests {
             host.inputs.borrow().len(),
             3,
             "the request's test script didn't run"
+        );
+    }
+
+    #[test]
+    fn a_failing_script_keeps_what_the_scripts_before_it_printed() {
+        let host = FakeHost {
+            effects: vec![("global", vec![Effect::Log("from global".into())])],
+            ..FakeHost::default()
+        };
+        let outcome = run_tests(
+            &host,
+            "global",
+            &request("", "fail"),
+            &HttpResponse::default(),
+            None,
+        );
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some("Test script error: line 1: boom")
+        );
+        assert_eq!(
+            outcome.logs,
+            [ScriptLog {
+                source: ScriptSource::GlobalTest,
+                text: "from global".into()
+            }]
         );
     }
 

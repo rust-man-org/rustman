@@ -15,7 +15,7 @@ use rustman_core::store::StoreError;
 use super::worker::{self, Tree};
 use crate::app::AppState;
 use crate::domain::group::ImportedCollection;
-use crate::message::{GitMsg, Message};
+use crate::message::{AppMsg, GitMsg, Message};
 use crate::services::storage::{self, Connection};
 use crate::state::git::GitJob;
 
@@ -26,10 +26,17 @@ pub(super) fn enqueue(state: &mut AppState, job: GitJob) -> Task<Message> {
     start_next(state)
 }
 
-/// Called with every job's result message, after it is handled.
+/// Called with every job's result message, after it is handled. A window
+/// close put off for the jobs goes ahead once none is left.
 pub(super) fn finished(state: &mut AppState) -> Task<Message> {
     state.git.jobs.finished();
-    start_next(state)
+    let next = start_next(state);
+    if state.git.jobs.is_busy() {
+        return next;
+    }
+    state.git.close_when_idle.take().map_or(next, |window| {
+        Task::done(Message::App(AppMsg::WindowCloseRequested(window)))
+    })
 }
 
 fn start_next(state: &mut AppState) -> Task<Message> {
@@ -86,21 +93,21 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
         }
         GitJob::Pull { repo } => {
             let id = repo.clone();
-            with_tree(state, &id, move |tree| worker::pull(repo, &tree))
+            with_tree(state, &id, move |tree| worker::pull(repo, tree))
         }
         GitJob::Switch {
             repo,
             branch,
             discard,
         } => {
-            let id = repo.clone();
+            let (id, generation) = (repo.clone(), state.git.generation);
             with_tree(state, &id, move |tree| {
-                worker::switch(repo, &tree, branch, discard)
+                worker::switch(repo, generation, tree, branch, discard)
             })
         }
         GitJob::Restore { repo, commit } => {
-            let path = repo_path(state, &repo)?;
-            Some(blocking(move || worker::restore(repo, &path, &commit)))
+            let id = repo.clone();
+            with_tree(state, &id, move |tree| worker::restore(repo, tree, &commit))
         }
         GitJob::AddFolder { path, init } => Some(blocking(move || worker::add_folder(path, init))),
         GitJob::Clone { url } => {

@@ -78,6 +78,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **cURL export.** Ctrl/Cmd+E copies the request as a cURL command, with `{{variables}}` filled in, or kept as written with **Keep {{variables}}**.
 - **Postman.** Import v2.0 and v2.1 collections with their folders, auth (inherited auth too), text and XML bodies, URL-encoded and form-data bodies with file fields, and disabled rows. Export a collection as Postman v2.1, or as Rustman JSON, which imports back without loss. **Include secrets** in the export dialog is off by default: passwords, tokens, API keys, cookies and credential headers are left out of the file, and `{{variables}}` are always kept.
 - **OpenAPI.** Import a JSON or YAML spec from the file picker.
+- **From a URL.** Import an OpenAPI spec, Postman collection or Rustman export from a URL, with a header for specs behind auth and `{{variables}}` from the active environment. The collection remembers where it came from: **Refresh** on it fetches it again, shows what would be added, changed and removed, and updates it in place, so open tabs, unsaved edits and the secrets you set stay.
 - Import errors and warnings name the item at fault. Importing a collection you already have asks whether to replace it, skip it or import a copy.
 
 ### Collections, history and Git
@@ -134,6 +135,8 @@ Full grammar, built-ins, limits, and a copy-pasteable **LLM prompt** that writes
 ## Command line
 
 `rustman-cli run` sends every request in a collection, in the order the app lists them, and prints one line per request. It is meant for scripts and CI.
+
+Each release ships it as `rustman-cli-<arch>-<os>` next to the app downloads. To build it yourself:
 
 ```sh
 cargo build --release -p rustman-cli

@@ -104,6 +104,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::SidebarMsg::ItemDragStray { pressed: true }
                 | crate::message::SidebarMsg::ContextMenuOpened(_)
                 | crate::message::SidebarMsg::ContextMenuClosed
+                | crate::message::SidebarMsg::TreeScrolled(_)
         )
         // Expanded editors are transient UI: paging or expanding never
         // touches the persisted snapshot. A rejected oversized paste changes
@@ -119,9 +120,15 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::RequestMsg::ImportFromClipboard
                 | crate::message::RequestMsg::ImportFromFile
         )
+        | Message::Import(crate::message::ImportMsg::Url(
+            crate::message::UrlMsg::UrlChanged(_)
+                | crate::message::UrlMsg::HeaderNameChanged(_)
+                | crate::message::UrlMsg::HeaderValueChanged(_)
+        ))
         // Saving or opening a response body only writes a file and a
         // transient status line; nothing in the persisted session snapshot
-        // changes. The body find bar is likewise viewer-only state.
+        // changes. The body find bar, the read-only viewer and console, and
+        // the viewer's pages are likewise viewer-only state.
         | Message::Response(
             crate::message::ResponseMsg::SaveBody
                 | crate::message::ResponseMsg::BodySaved(_)
@@ -130,9 +137,25 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::SearchOpen
                 | crate::message::ResponseMsg::SearchClose
                 | crate::message::ResponseMsg::SearchQueryChanged(_)
+                | crate::message::ResponseMsg::SearchSettled { .. }
                 | crate::message::ResponseMsg::SearchToggleCase
                 | crate::message::ResponseMsg::SearchNext
                 | crate::message::ResponseMsg::SearchPrev
+                | crate::message::ResponseMsg::ViewerEdited(_)
+                | crate::message::ResponseMsg::ViewerPagePrev
+                | crate::message::ResponseMsg::ViewerPageNext
+                | crate::message::ResponseMsg::ConsoleEdited(_)
+        )
+        // Sockets and their feeds are not part of the session. The palette
+        // only changes something once a pick is confirmed.
+        | Message::WebSocket(_)
+        | Message::Palette(
+            crate::message::PaletteMsg::Open
+                | crate::message::PaletteMsg::Close
+                | crate::message::PaletteMsg::QueryChanged(_)
+                | crate::message::PaletteMsg::MoveDown
+                | crate::message::PaletteMsg::MoveUp
+                | crate::message::PaletteMsg::Scrolled(_)
         )
     )
 }
@@ -251,16 +274,16 @@ mod dirty_tests {
         use iced_code_editor::Message as EditorMessage;
 
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueExpandToggled(0)
+            RequestMsg::FormValueExpandToggled("f".into())
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValuePageNext(0)
+            RequestMsg::FormValuePageNext("f".into())
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited(0, EditorMessage::SelectAll)
+            RequestMsg::FormValueEdited("f".into(), EditorMessage::SelectAll)
         )));
         assert!(marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited(0, EditorMessage::CharacterInput('x'))
+            RequestMsg::FormValueEdited("f".into(), EditorMessage::CharacterInput('x'))
         )));
         assert!(marks_session_dirty(&Message::Request(
             RequestMsg::UrlChanged("https://x.test".to_owned())
@@ -330,11 +353,50 @@ mod dirty_tests {
             SidebarMsg::ItemDragCancel,
             SidebarMsg::ContextMenuOpened("r".into()),
             SidebarMsg::ContextMenuClosed,
+            SidebarMsg::TreeScrolled(280.0),
         ] {
             assert!(!marks_session_dirty(&Message::Sidebar(msg)));
         }
         // The release is what clicks (opens a tab) or drops (moves a row).
         assert!(marks_session_dirty(&Message::Sidebar(SidebarMsg::ItemDragEnd)));
+    }
+
+    #[test]
+    fn response_viewer_palette_and_socket_traffic_never_dirty() {
+        use crate::message::{PaletteMsg, ResponseMsg, WsMsg};
+        use iced_code_editor::Message as EditorMessage;
+
+        let point = iced::Point::new(4.0, 4.0);
+        for msg in [
+            ResponseMsg::ViewerEdited(EditorMessage::MouseHover(point)),
+            ResponseMsg::ViewerEdited(EditorMessage::MouseClick(point)),
+            ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Down, true)),
+            ResponseMsg::ViewerPageNext,
+            ResponseMsg::ViewerPagePrev,
+            ResponseMsg::ConsoleEdited(iced::widget::text_editor::Action::SelectAll),
+        ] {
+            assert!(!marks_session_dirty(&Message::Response(msg)));
+        }
+        for msg in [
+            PaletteMsg::Open,
+            PaletteMsg::QueryChanged("req".into()),
+            PaletteMsg::MoveDown,
+            PaletteMsg::MoveUp,
+            PaletteMsg::Scrolled(40.0),
+            PaletteMsg::Close,
+        ] {
+            assert!(!marks_session_dirty(&Message::Palette(msg)));
+        }
+        let frame = WsMsg::TextFrame { tab_id: "t".into(), text: "hi".into() };
+        assert!(!marks_session_dirty(&Message::WebSocket(frame)));
+
+        // Picking a palette entry can open a tab or switch the theme.
+        assert!(marks_session_dirty(&Message::Palette(PaletteMsg::Confirm)));
+        assert!(marks_session_dirty(&Message::Palette(PaletteMsg::ConfirmAt(0))));
+        // Switching the response tab is part of the saved tab.
+        assert!(marks_session_dirty(&Message::Response(ResponseMsg::TabSelected(
+            crate::message::ResponseTab::Headers
+        ))));
     }
 }
 
@@ -439,7 +501,7 @@ mod open_cost {
             });
             assert!(opened(&state), "a click on the row opens the {label} request");
             let entry = history_entry(req.clone());
-            let history = fastest(&mut state, || vec![Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(Some(entry.clone()))))]);
+            let history = fastest(&mut state, || vec![Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))))]);
             assert!(drafted(&state), "the history entry opens the {label} request as a draft");
             println!("{label} request: {tree:?} from the tree, {history:?} from history");
         }

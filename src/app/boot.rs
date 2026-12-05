@@ -18,12 +18,15 @@ use super::store::Store;
 #[cfg(test)]
 mod bench;
 
-pub(crate) fn init() -> (AppState, Task<Message>) {
-    let data_dir = dirs::data_dir()
+/// Where the app keeps its database, git repositories and log.
+pub(crate) fn data_dir() -> PathBuf {
+    dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("rustman");
+        .join("rustman")
+}
 
-    let state = load(data_dir);
+pub(crate) fn init() -> (AppState, Task<Message>) {
+    let state = load(data_dir());
 
     #[cfg(feature = "self-update")]
     let update_task = Task::perform(crate::services::update::check(env!("CARGO_PKG_VERSION")), |res| match res {
@@ -67,14 +70,22 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
             data.read_only.map(|why| why.to_string()),
             Some(data.lock),
         ),
-        Err(e) => (None, Some(format!("Couldn't open the database, so nothing is being saved: {e}")), None),
+        Err(e) => {
+            log::error!("couldn't open the database in {}: {e}", data_dir.display());
+            (None, Some(format!("Couldn't open the database, so nothing is being saved: {e}")), None)
+        }
     };
-    let writable = db.is_some() && storage_error.is_none();
 
     // Read before the store thread starts, in one snapshot: the first frame
-    // waits on it either way.
-    let Workspace { collections, groups, requests: saved_requests, mut environments } =
-        db.as_ref().and_then(|db| db.load_workspace().ok()).unwrap_or_default();
+    // waits on it either way. A workspace that didn't load opens read-only,
+    // so saving can't overwrite what is still on disk.
+    let workspace = db.as_ref().map(|db| db.load_workspace()).transpose().unwrap_or_else(|e| {
+        log::error!("couldn't load the workspace: {e}");
+        storage_error = Some(format!("Couldn't load your collections, so nothing is being saved: {e}"));
+        None
+    });
+    let writable = db.is_some() && storage_error.is_none();
+    let Workspace { collections, groups, requests: saved_requests, mut environments } = workspace.unwrap_or_default();
     let mut requests: HashMap<String, Vec<SavedRequest>> =
         collections.iter().map(|c| (c.id.clone(), Vec::new())).collect();
     for request in saved_requests {
@@ -83,13 +94,24 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         }
     }
 
+    let mut status_message = None;
     let history = db
         .as_ref()
-        .and_then(|db| storage::history_summaries(db.connection(), crate::state::sidebar::HISTORY_LISTED).ok())
+        .map(|db| storage::history_summaries(db.connection(), crate::state::sidebar::HISTORY_LISTED))
+        .transpose()
+        .unwrap_or_else(|e| {
+            log::error!("couldn't load the history: {e}");
+            status_message = Some(format!("Your history couldn't be loaded: {e}"));
+            None
+        })
         .unwrap_or_default();
+    let skipped = storage::take_skipped_rows();
+    if skipped > 0 {
+        let items = if skipped == 1 { "1 saved item" } else { &format!("{skipped} saved items") };
+        status_message = Some(format!("{items} couldn't be read; see the log."));
+    }
 
     let mut session: Option<AppSession> = None;
-    let mut status_message = None;
     if let Some(conn) = db.as_ref().map(SqliteStore::connection) {
         match storage::load_session(conn) {
             Ok(saved) => {
@@ -179,6 +201,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         curl_modal_command: String::new(),
         import_dialog_open: false,
         importing: false,
+        url_import: Default::default(),
+        refresh: None,
         git_history_search: String::new(),
         git_user_name: String::new(),
         git_user_email: String::new(),
@@ -307,6 +331,39 @@ mod tests {
         let state = load(dir.path().to_path_buf());
         assert_eq!(state.status_message, None);
         assert_eq!(state.storage_error, None);
+    }
+
+    #[test]
+    fn a_workspace_that_fails_to_load_opens_read_only() {
+        let dir = TempDir::new("boot-bad-workspace");
+        storage::open(dir.path())
+            .unwrap()
+            .execute("INSERT INTO collections (id, name, created_at) VALUES ('c', 'C', 'not a time')", [])
+            .unwrap();
+
+        let state = load(dir.path().to_path_buf());
+
+        let error = state.storage_error.clone().unwrap_or_default();
+        assert!(error.starts_with("Couldn't load your collections, so nothing is being saved"), "{error}");
+        assert!(!state.store.as_ref().unwrap().writable(), "an empty sidebar can't be saved over the data");
+    }
+
+    #[test]
+    fn history_that_fails_to_load_and_skipped_rows_are_reported() {
+        let dir = TempDir::new("boot-bad-history");
+        storage::open(dir.path()).unwrap().execute("DROP TABLE history", []).unwrap();
+        let state = load(dir.path().to_path_buf());
+        let status = state.status_message.clone().unwrap_or_default();
+        assert!(status.starts_with("Your history couldn't be loaded"), "{status}");
+        assert_eq!(state.storage_error, None);
+
+        let dir = TempDir::new("boot-skipped-rows");
+        storage::open(dir.path())
+            .unwrap()
+            .execute("INSERT INTO requests (id, collection_id, data) VALUES ('bad', 'c', '{not json')", [])
+            .unwrap();
+        let state = load(dir.path().to_path_buf());
+        assert_eq!(state.status_message.as_deref(), Some("1 saved item couldn't be read; see the log."));
     }
 
     #[test]

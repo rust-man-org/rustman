@@ -4,6 +4,7 @@ mod app;
 mod consts;
 mod domain;
 mod jobs;
+mod logger;
 mod message;
 mod services;
 mod state;
@@ -16,6 +17,7 @@ mod test_support;
 
 fn main() -> iced::Result {
     prefer_integrated_gpu_on_linux();
+    logger::init(&app::data_dir());
     app::run()
 }
 

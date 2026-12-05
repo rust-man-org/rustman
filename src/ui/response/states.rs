@@ -11,7 +11,7 @@ use crate::ui::components::button::{Size, Variant, button_with_icon, button_with
 use crate::ui::components::Surface;
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::tab_bar::{Tab, TabBar};
-use crate::ui::components::{card, hairline, progress, status_dot};
+use crate::ui::components::{card, hairline, status_dot};
 use crate::ui::{format, icons};
 use crate::ui::theme::{
     CONTROL_LG, LINE_MD, LINE_SM, MONO, line, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_LG,
@@ -20,6 +20,8 @@ use crate::ui::theme::{
 
 /// The failure card's width.
 const CARD_WIDTH: f32 = 440.0;
+/// Tallest the script console grows on the failure card.
+const CARD_CONSOLE_HEIGHT: f32 = 200.0;
 /// Width of the label column in the failure details.
 const DETAIL_LABEL_WIDTH: f32 = 96.0;
 /// Extra space under centered content so it sits a little above center.
@@ -29,11 +31,11 @@ const OPTICAL_LIFT: f32 = 64.0;
 const CAPTION: &str = "Response";
 
 pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let elapsed = tab.sent.as_ref().map(|s| s.started.elapsed()).unwrap_or_default();
+    let started = tab.sent.as_ref().map_or_else(std::time::Instant::now, |s| s.started);
     let bar = TabBar::new(t)
         .tab(Tab::caption(CAPTION))
-        .trailing(text(format::seconds(elapsed.as_millis())).size(TEXT_SM).color(t.text_muted))
-        .progress(Some(progress::phase(elapsed)));
+        .trailing(text(format::seconds(started.elapsed().as_millis())).size(TEXT_SM).color(t.text_muted))
+        .progress(Some(started));
     let waiting = tab.sent.as_ref().map_or("Waiting for a response", |s| s.waiting.as_str());
     column![bar, centered(prompt(t, waiting, "Press", "Esc", "to cancel"))].into()
 }
@@ -60,7 +62,7 @@ pub fn failed<'a>(tab: &'a RequestTabState, failure: &'a Failure, status: &'a st
         .spacing(SPACE_MD)
         .align_y(Alignment::Center),
     );
-    column![bar, centered(failure_card(failure, tab.failure_details_open, t))].into()
+    column![bar, centered(failure_card(tab, failure, t))].into()
 }
 
 fn prompt<'a>(t: &'a Tokens, title: &'a str, before: &'a str, keys: &'a str, after: &'a str) -> Element<'a, Message> {
@@ -91,7 +93,8 @@ fn centered<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message
         .into()
 }
 
-fn failure_card<'a>(failure: &'a Failure, details_open: bool, t: &'a Tokens) -> Element<'a, Message> {
+fn failure_card<'a>(tab: &'a RequestTabState, failure: &'a Failure, t: &'a Tokens) -> Element<'a, Message> {
+    let details_open = tab.failure_details_open;
     let mut content = column![
         failure_icon(failure.kind, t),
         Space::new().height(SPACE_XL),
@@ -103,6 +106,9 @@ fn failure_card<'a>(failure: &'a Failure, details_open: bool, t: &'a Tokens) -> 
     ];
     if details_open {
         content = content.push(Space::new().height(SPACE_XL)).push(failure_details(failure, t));
+    }
+    if !tab.script_logs.is_empty() {
+        content = content.push(Space::new().height(SPACE_XL)).push(super::console::view(tab, t, CARD_CONSOLE_HEIGHT));
     }
     card::card(t, content).width(CARD_WIDTH).into()
 }

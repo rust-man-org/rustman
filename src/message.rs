@@ -95,10 +95,12 @@ pub enum SidebarMsg {
     /// Toggle the action menu of the tree row with this id.
     ContextMenuOpened(String),
     ContextMenuClosed,
+    /// The collections tree scrolled to this vertical offset.
+    TreeScrolled(f32),
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
-    HistoryRequestLoaded(Result<Option<crate::domain::history::HistoryEntry>, String>),
+    HistoryRequestLoaded(Result<Option<Box<crate::domain::history::HistoryEntry>>, String>),
     ClearHistory,
     FolderDialog(FolderDialogMsg),
     EnvironmentSelected(String),
@@ -106,9 +108,10 @@ pub enum SidebarMsg {
     EnvironmentDeleted(String),
     EnvironmentToggleEdit(String),
     EnvironmentVarAdded(String),
-    EnvironmentVarKeyChanged(String, usize, String),
-    EnvironmentVarValueChanged(String, usize, String),
-    EnvironmentVarRemoved(String, usize),
+    /// Environment id, row id, then the new text.
+    EnvironmentVarKeyChanged(String, String, String),
+    EnvironmentVarValueChanged(String, String, String),
+    EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
 }
 
@@ -127,6 +130,16 @@ pub enum SidebarPanel {
 pub struct PickedFile {
     pub name: String,
     pub base64: String,
+}
+
+impl Message {
+    /// This request field edit as a paste: an undo step of its own.
+    pub fn pasted(self) -> Self {
+        match self {
+            Self::Request(edit) => Self::Request(RequestMsg::Pasted(Box::new(edit))),
+            other => other,
+        }
+    }
 }
 
 impl PickedFile {
@@ -173,18 +186,18 @@ pub enum RequestMsg {
     BodyEdited(iced_code_editor::Message),
     GraphQLVariablesEdited(iced_code_editor::Message),
     FormFieldAdded,
-    FormFieldRemoved(usize),
-    FormFieldKeyChanged(usize, String),
-    FormFieldValueChanged(usize, String),
+    FormFieldRemoved(String),
+    FormFieldKeyChanged(String, String),
+    FormFieldValueChanged(String, String),
     /// Toggle the expanded (paged) editor for a big form value.
-    FormValueExpandToggled(usize),
-    FormValuePagePrev(usize),
-    FormValuePageNext(usize),
+    FormValueExpandToggled(String),
+    FormValuePagePrev(String),
+    FormValuePageNext(String),
     /// Editor events from an expanded form editor. Content edits write back
     /// into the field value at once (see `FormValueEditor::update_editor`).
-    FormValueEdited(usize, iced_code_editor::Message),
+    FormValueEdited(String, iced_code_editor::Message),
     /// Copy a form field's full value to the clipboard.
-    FormValueCopy(usize),
+    FormValueCopy(String),
     /// URL-bar input too large to be a URL and not a recognized command.
     /// Dropped (the old URL is kept) so megabytes can never sit in the
     /// single-line input and freeze its per-grapheme layout every frame.
@@ -205,8 +218,8 @@ pub enum RequestMsg {
     JwtSubjectChanged(String),
     JwtAlgoChanged(String),
     // Form file upload
-    FormFieldTypeToggled(usize),
-    FormFieldPickFile(usize), // open file dialog for row index
+    FormFieldTypeToggled(String),
+    FormFieldPickFile(String),
     /// A file read for form field `field_id` of tab `tab_id`, or why it
     /// couldn't be.
     FormFieldFilePicked {
@@ -239,6 +252,8 @@ pub enum RequestMsg {
     Abort,
     Undo,
     Redo,
+    /// A field edit made by pasting: an undo step of its own.
+    Pasted(Box<RequestMsg>),
     SaveRequest,
     ImportCurl(String),
     ImportHttpie(String),
@@ -259,10 +274,19 @@ pub enum RequestMsg {
     OpenImportDialog,
     CloseImportDialog,
     ImportFromClipboard,
-    ImportClipboardText(Option<String>),
+    /// The clipboard's text, for the tab that was active when the import
+    /// was asked for.
+    ImportClipboardText {
+        tab_id: String,
+        text: Option<String>,
+    },
     ImportFromFile,
-    /// The picked file's name and its bytes, or why they couldn't be read.
-    ImportFileReady(Option<(String, Result<Vec<u8>, String>)>),
+    /// The picked file's name and its bytes, or why they couldn't be read,
+    /// for the tab that was active when the import was asked for.
+    ImportFileReady {
+        tab_id: String,
+        file: Option<(String, Result<Vec<u8>, String>)>,
+    },
     ExportCurl,
     /// The cURL dialog's "keep {{variables}}" toggle.
     CurlKeepVariablesToggled,
@@ -271,6 +295,10 @@ pub enum RequestMsg {
     FormatBody,
     ToggleBodyIndentStyle,
     CommentToggle,
+    /// `.1` for tab `.0` rather than the active one: what a code editor's
+    /// task sends back (a Ctrl+V clipboard read) can arrive after a tab
+    /// switch. Dropped once that tab is closed.
+    ForTab(String, Box<RequestMsg>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -301,14 +329,20 @@ pub enum ResponseMsg {
     BodyOpened(Result<(), String>),
     ViewerEdited(iced_code_editor::Message),
     ConsoleEdited(iced::widget::text_editor::Action),
+    /// Copy the whole script log, past what the console shows.
+    CopyConsole,
+    ClearConsole,
     /// Step the response viewer one page (see `page_starts` in state/tabs).
     ViewerPagePrev,
     ViewerPageNext,
-    /// Open (or re-focus) the body find bar — the toolbar button, or Ctrl+F
-    /// in the viewer. Searches the whole body, not just the shown page.
+    /// Open (or re-focus) the body find bar — the toolbar button, or Ctrl+F.
+    /// Searches the whole body, not just the shown page.
     SearchOpen,
     SearchClose,
     SearchQueryChanged(String),
+    /// Typing in the find bar paused: scan for query edit `edit` of tab
+    /// `tab_id` unless something newer came first.
+    SearchSettled { tab_id: String, edit: u64 },
     SearchToggleCase,
     /// Enter / F3 and Shift+Enter / Shift+F3: step matches, wrapping.
     SearchNext,
@@ -423,6 +457,8 @@ pub enum GitMsg {
     SwitchBranch(String),
     /// The switch was refused: these uncommitted files would be lost.
     SwitchBlocked {
+        repo: String,
+        generation: u64,
         branch: String,
         changes: Vec<String>,
     },
@@ -492,6 +528,9 @@ pub struct RepoAddPayload {
 #[derive(Debug, Clone)]
 pub struct SyncPayload {
     pub repo_id: String,
+    /// The repository's collections as saved when the job started: what
+    /// `loaded` replaces.
+    pub base: Vec<crate::domain::group::ImportedCollection>,
     pub loaded: crate::services::vcs::LoadedCollections,
     pub label: String,
     pub global_script: Option<(String, String)>,
@@ -552,6 +591,35 @@ pub enum ImportMsg {
     ExportDone(String),
     ExportFailed(String),
     Error(String),
+    /// The Import dialog's "From a URL" form.
+    Url(UrlMsg),
+    /// Fetching a collection's source again.
+    Refresh(RefreshMsg),
+}
+
+#[derive(Debug, Clone)]
+pub enum UrlMsg {
+    UrlChanged(String),
+    HeaderNameChanged(String),
+    HeaderValueChanged(String),
+    Submitted,
+    Fetched {
+        generation: u64,
+        outcome: Result<crate::services::source::Fetched, String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum RefreshMsg {
+    /// Refresh the collection with this id.
+    Asked(String),
+    Fetched {
+        generation: u64,
+        outcome: Result<crate::services::source::Fetched, String>,
+    },
+    /// Replace the collection with what was fetched.
+    Confirmed,
+    Closed,
 }
 
 // ── App-level ─────────────────────────────────────────────────────────────────
@@ -589,9 +657,12 @@ pub enum WindowMsg {
 pub enum AppMsg {
     HttpResponse {
         generation: u64,
-        result: HttpResult,
+        result: Box<HttpResult>,
     },
+    /// Open a URL or a folder in the system's default app.
     OpenUrl(String),
+    /// Opening failed: the status line says why.
+    OpenFailed(String),
 
     ViewerReady {
         generation: u64,

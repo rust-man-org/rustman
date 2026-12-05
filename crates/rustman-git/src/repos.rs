@@ -71,30 +71,31 @@ fn read_registry(path: &Path) -> Option<Vec<GitRepo>> {
         Ok(json) => json,
         Err(e) if e.kind() == ErrorKind::NotFound => return None,
         Err(e) => {
-            eprintln!("rustman: cannot read {}: {e}", path.display());
+            log::warn!("cannot read {}: {e}", path.display());
             return None;
         }
     };
     match serde_json::from_slice::<Registry>(&json) {
         Ok(registry) => Some(registry.repos),
         Err(e) => {
-            eprintln!("rustman: ignoring unreadable {}: {e}", path.display());
+            log::warn!("ignoring unreadable {}: {e}", path.display());
             None
         }
     }
 }
 
 /// Writes the registry atomically, first keeping the current file as the
-/// backup if it is readable. A failed write is logged and leaves the
-/// previous registry in place.
-pub fn save(data_dir: &Path, repos: &[GitRepo]) {
+/// backup if it is readable. A failed write leaves the previous registry in
+/// place.
+pub fn save(data_dir: &Path, repos: &[GitRepo]) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
     let json = serde_json::to_vec_pretty(&RegistryRef { repos })
         .expect("the registry is plain data and always serializes");
     let saved = keep_backup(data_dir).and_then(|()| crate::atomic::write(&path, &json));
-    if let Err(e) = saved {
-        eprintln!("rustman: cannot write {}: {e}", path.display());
+    if let Err(e) = &saved {
+        log::error!("cannot write {}: {e}", path.display());
     }
+    saved
 }
 
 fn keep_backup(data_dir: &Path) -> std::io::Result<()> {
@@ -116,14 +117,14 @@ pub fn load_local_only(data_dir: &Path) -> Vec<String> {
     match std::fs::read(&path) {
         Ok(json) => serde_json::from_slice::<LocalOnly>(&json).map_or_else(
             |e| {
-                eprintln!("rustman: ignoring unreadable {}: {e}", path.display());
+                log::warn!("ignoring unreadable {}: {e}", path.display());
                 Vec::new()
             },
             |file| file.collection_ids,
         ),
         Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
         Err(e) => {
-            eprintln!("rustman: cannot read {}: {e}", path.display());
+            log::warn!("cannot read {}: {e}", path.display());
             Vec::new()
         }
     }
@@ -138,7 +139,7 @@ pub fn save_local_only(data_dir: &Path, collection_ids: &[String]) {
     };
     let json = serde_json::to_vec_pretty(&file).expect("plain data always serializes");
     if let Err(e) = crate::atomic::write(&path, &json) {
-        eprintln!("rustman: cannot write {}: {e}", path.display());
+        log::error!("cannot write {}: {e}", path.display());
     }
 }
 
@@ -265,8 +266,8 @@ mod tests {
     #[test]
     fn saving_keeps_a_backup_that_loads_when_the_registry_is_corrupt() {
         let dir = TempDir::new("repos-backup");
-        save(dir.path(), &[repo("first")]);
-        save(dir.path(), &[repo("first"), repo("second")]);
+        save(dir.path(), &[repo("first")]).unwrap();
+        save(dir.path(), &[repo("first"), repo("second")]).unwrap();
         std::fs::write(dir.path().join(REGISTRY_FILE), "{\"repos\": [trunc").unwrap();
 
         let ids: Vec<String> = load(dir.path()).into_iter().map(|r| r.id).collect();
@@ -276,7 +277,7 @@ mod tests {
             "the registry before the last save"
         );
 
-        save(dir.path(), &[repo("third")]);
+        save(dir.path(), &[repo("third")]).unwrap();
         let backup = std::fs::read_to_string(dir.path().join(BACKUP_FILE)).unwrap();
         assert!(
             backup.contains("\"first\"") && !backup.contains("trunc"),
@@ -284,6 +285,13 @@ mod tests {
         );
         let ids: Vec<String> = load(dir.path()).into_iter().map(|r| r.id).collect();
         assert_eq!(ids, [LOCAL_ID, "third"]);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported() {
+        let dir = TempDir::new("repos-unwritable");
+        std::fs::create_dir(dir.path().join(REGISTRY_FILE)).unwrap();
+        assert!(save(dir.path(), &[repo("first")]).is_err());
     }
 
     #[test]

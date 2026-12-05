@@ -73,7 +73,7 @@ fn nothing_left_to_write(state: &AppState) -> bool {
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
         AppMsg::HttpResponse { generation, result } => {
-            let HttpResult { tab_id, env_id, request, response } = result;
+            let HttpResult { tab_id, env_id, request, response } = *result;
             let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
             let Some(tab) = state.tabs.get_mut(&tab_id) else {
                 return Task::none();
@@ -182,16 +182,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             content_text,
             is_json,
         } => {
-            if let Some(tab) = state.tabs.get_mut(&tab_id) {
-                if tab.jobs.is_current(JobKind::Parse, generation) {
-                    tab.set_viewer_content(&content_text, is_json);
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Parse, generation) {
+                    tab.set_viewer_content(content_text, is_json);
                     tab.html_fallback_text = tab
                         .response
                         .as_ref()
                         .and_then(crate::services::format::html_preview_text);
                     tab.viewer_processing = false;
                 }
-            }
         }
         AppMsg::SpreadsheetPreviewReady {
             generation,
@@ -210,8 +209,8 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             target,
             text,
         } => {
-            if let Some(tab) = state.tabs.get_mut(&tab_id) {
-                if tab.jobs.is_current(JobKind::Format, generation) {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Format, generation) {
                     match target {
                         FormatTarget::RequestBody => {
                             tab.modified = true;
@@ -221,10 +220,13 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         }
                     }
                 }
-            }
         }
         AppMsg::WindowCloseRequested(id) => {
             save_before_exit(state);
+            if state.git.jobs.is_busy() && state.git.close_when_idle.replace(id).is_none() {
+                state.status_message = Some("Closing once git is done; close again to quit now".to_owned());
+                return Task::none();
+            }
             // Everything is on disk. Shutting the runtime down would wait on
             // any blocking task still running (pretty-printing a big body,
             // say) while this process keeps the database locked.
@@ -234,7 +236,14 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             return iced::window::close(id);
         }
         AppMsg::OpenUrl(url) => {
-            let _ = open::that(url);
+            return Task::perform(
+                async move { open::that_detached(&url).map_err(|e| format!("Couldn't open {url}: {e}")) },
+                |opened| Message::App(opened.map_or_else(AppMsg::OpenFailed, |()| AppMsg::Noop)),
+            );
+        }
+        AppMsg::OpenFailed(error) => {
+            log::warn!("{error}");
+            state.status_message = Some(error);
         }
         AppMsg::AutoSaveSession => {
             if state.session_changed_at.elapsed() >= AUTOSAVE_PAUSE {
@@ -297,6 +306,58 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
 }
 
 #[cfg(test)]
+mod format_tests {
+    use crate::app::AppState;
+    use crate::consts::BODY_PASTE_LIMIT;
+    use crate::domain::request::BodyType;
+    use crate::message::{Message, RequestMsg};
+    use crate::test_support::TempDir;
+
+    fn run(state: &mut AppState, msg: RequestMsg) {
+        let task = crate::app::update::update(state, Message::Request(msg));
+        crate::app::settle(state, task);
+    }
+
+    fn with_body(dir: &TempDir, body: &str) -> AppState {
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.body_type = BodyType::Json;
+        tab.reset_body_editor(body);
+        tab.modified = false;
+        state
+    }
+
+    #[test]
+    fn formatting_a_formatted_body_leaves_the_tab_unmodified() {
+        let dir = TempDir::new("format-noop");
+        let mut state = with_body(&dir, "{\n  \"a\": 1\n}");
+        run(&mut state, RequestMsg::FormatBody);
+        assert!(!state.tabs.active_tab().modified);
+    }
+
+    /// A large body is swapped in whole rather than pasted through the
+    /// editor's history, and still undoes in one step.
+    #[test]
+    fn a_large_body_formats_in_one_undoable_step() {
+        let dir = TempDir::new("format-large");
+        let mut minified = String::from("[");
+        while minified.len() <= BODY_PASTE_LIMIT {
+            minified.push_str("{\"id\":1,\"name\":\"x\"},");
+        }
+        minified.push_str("{}]");
+        let mut state = with_body(&dir, &minified);
+
+        run(&mut state, RequestMsg::FormatBody);
+        let tab = state.tabs.active_tab();
+        assert!(tab.modified);
+        assert_eq!(tab.body_editor.content(), crate::services::format::pretty_json(&minified, false).unwrap());
+
+        run(&mut state, RequestMsg::Undo);
+        assert_eq!(state.tabs.active_tab().body_editor.content(), minified);
+    }
+}
+
+#[cfg(test)]
 mod response_tests {
     use super::*;
     use crate::domain::environment::AppEnvironment;
@@ -326,7 +387,7 @@ mod response_tests {
             request,
             response: HttpResponse { status: 200, ..Default::default() },
         };
-        let _ = handle(state, AppMsg::HttpResponse { generation, result });
+        let _ = handle(state, AppMsg::HttpResponse { generation, result: Box::new(result) });
     }
 
     /// Ctrl+Enter sends again while a request is out. When the new send's
@@ -402,7 +463,7 @@ mod response_tests {
             request,
             response: HttpResponse { error: Some("Request timed out: operation timed out".into()), ..Default::default() },
         };
-        let _ = handle(&mut state, AppMsg::HttpResponse { generation, result });
+        let _ = handle(&mut state, AppMsg::HttpResponse { generation, result: Box::new(result) });
         let failure = state.tabs.active_tab().response_view.as_ref().and_then(|v| v.failure.clone()).unwrap();
         assert_eq!(failure.title, "Timed out after 30 s");
     }

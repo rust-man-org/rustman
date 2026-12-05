@@ -260,6 +260,7 @@ fn make_synthetic(dir: &Path) -> String {
         id: "synthetic".to_owned(),
         name: "Synthetic".to_owned(),
         created_at: 1,
+        source: None,
     };
     conn.execute_batch("BEGIN").unwrap();
     storage::create_collection(&conn, &col).unwrap();
@@ -533,7 +534,7 @@ fn bench_everyday() {
         request,
         response,
     };
-    round_trip(s, "HttpResponse", &mut state, Message::App(AppMsg::HttpResponse { generation, result }));
+    round_trip(s, "HttpResponse", &mut state, Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) }));
     frames.frame(s, "viewer first page: frame", &state);
     frames.frame(s, "viewer first page: next frame", &state);
     let _ = timed(s, "page 2: update", || send(&mut state, Message::Response(ResponseMsg::ViewerPageNext)));
@@ -545,6 +546,11 @@ fn bench_everyday() {
         let _ = timed(s, &format!("'{query}': update"), || {
             send(&mut state, Message::Response(ResponseMsg::SearchQueryChanged(query.to_owned())))
         });
+        let tab = state.tabs.active_tab();
+        if let Some(edit) = tab.viewer_search.unscanned {
+            let settled = Message::Response(ResponseMsg::SearchSettled { tab_id: tab.id.clone(), edit });
+            let _ = timed(s, &format!("'{query}': scan once typing pauses"), || send(&mut state, settled));
+        }
         frames.frame(s, &format!("'{query}': frame"), &state);
     }
     let _ = send(&mut state, Message::Response(ResponseMsg::SearchClose));
@@ -583,6 +589,9 @@ fn bench_everyday() {
     });
     frames.frame(s, "2,000 rows visible: frame", &state);
     frames.frame(s, "2,000 rows visible: next frame", &state);
+    let scrolled = Message::Sidebar(SidebarMsg::TreeScrolled(1_000.0 * crate::ui::theme::ROW_HEIGHT));
+    let _ = timed(s, "scroll to row 1,000: update", || send(&mut state, scrolled));
+    frames.frame(s, "scrolled to row 1,000: frame", &state);
     timed(s, "collapse the collection: update", || click(&mut state, &synth_id));
     frames.frame(s, "collapse the collection: frame", &state);
 

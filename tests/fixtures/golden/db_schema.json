@@ -20,6 +20,13 @@
       "not_null": true,
       "default": null,
       "primary_key": false
+    },
+    {
+      "name": "source",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
     }
   ],
   "environments": [

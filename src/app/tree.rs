@@ -3,13 +3,21 @@
 //! "whose parent is this" and "what order do siblings render in" lives here
 //! so the sidebar view and the import/git flows can't drift apart.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rustman_core::store::Change;
 
 use crate::app::AppState;
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::group::{Group, ImportedCollection};
+
+/// The saved request a tab links to, if it still exists.
+pub fn saved_request<'a>(
+    requests: &'a HashMap<String, Vec<SavedRequest>>,
+    (collection, request): &(String, String),
+) -> Option<&'a SavedRequest> {
+    requests.get(collection)?.iter().find(|r| &r.id == request)
+}
 
 /// The root collection owning `group_id`, walking parent links until a group
 /// with `parent_is_collection` is found.
@@ -73,18 +81,14 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
     let groups: Vec<Group> = imported.all_groups().into_iter().map(Group::from).collect();
     let exists = state.collections.iter().any(|c| c.id == col.id);
-    let old_group_ids: Vec<String> = state
-        .groups
-        .iter()
-        .filter(|g| root_collection_of(&state.groups, &g.id).as_deref() == Some(col.id.as_str()))
-        .map(|g| g.id.clone())
-        .collect();
+    let mut old_group_ids = groups_under(state, &col.id);
+    let moved = moved_in(&state.groups, &old_group_ids, &groups);
 
     // One transaction: an import that fails halfway leaves the old tree.
-    let mut changes = Vec::with_capacity(2 + old_group_ids.len() + groups.len() + requests.len());
+    let mut changes = Vec::with_capacity(2 + old_group_ids.len() + moved.len() + groups.len() + requests.len());
     changes.push(Change::PutCollection(col.clone()));
     changes.push(Change::DeleteRequestsIn { collection_id: col.id.clone() });
-    changes.extend(old_group_ids.iter().map(|id| Change::DeleteGroup { id: id.clone() }));
+    changes.extend(old_group_ids.iter().chain(&moved).map(|id| Change::DeleteGroup { id: id.clone() }));
     changes.extend(groups.iter().cloned().map(Change::AddGroup));
     changes.extend(requests.iter().map(|r| Change::PutRequest(Box::new(r.clone()))));
     state.write(changes);
@@ -92,13 +96,37 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     if exists {
         if let Some(existing) = state.collections.iter_mut().find(|c| c.id == col.id) {
             existing.name = col.name.clone();
+            existing.source.clone_from(&col.source);
         }
     } else {
         state.collections.push(col.clone());
     }
+    if !moved.is_empty() {
+        for bucket in state.requests.values_mut() {
+            bucket.retain(|r| r.group_id.as_ref().is_none_or(|g| !moved.contains(g)));
+        }
+        old_group_ids.extend(moved);
+    }
     state.groups.retain(|g| !old_group_ids.contains(&g.id));
     state.groups.extend(groups);
     state.requests.insert(col.id.clone(), requests);
+}
+
+/// The groups of `incoming` that live in another collection, each with every
+/// group under it: a folder moved in from elsewhere. Group ids are unique, so
+/// they are deleted, with their requests, before the incoming ones are added.
+fn moved_in(groups: &[Group], own: &[String], incoming: &[Group]) -> Vec<String> {
+    let incoming: HashSet<&str> = incoming.iter().map(|g| g.id.as_str()).collect();
+    let roots: Vec<&str> = groups
+        .iter()
+        .map(|g| g.id.as_str())
+        .filter(|id| incoming.contains(id) && !own.iter().any(|o| o == id))
+        .collect();
+    groups
+        .iter()
+        .filter(|g| roots.iter().any(|root| group_is_within(groups, &g.id, root)))
+        .map(|g| g.id.clone())
+        .collect()
 }
 
 /// All ids of groups that live anywhere under `collection_id` (for cascade
@@ -343,12 +371,11 @@ pub fn apply_drop(
         let ids: Vec<String> = siblings.iter().map(|g| g.id.clone()).collect();
         let order = insert_at_anchor(ids, dragged, &plan.anchor);
         for (i, id) in order.iter().enumerate() {
-            if let Some(g) = groups.iter_mut().find(|g| &g.id == id) {
-                if g.sort_order != i as i64 || g.id == dragged {
+            if let Some(g) = groups.iter_mut().find(|g| &g.id == id)
+                && (g.sort_order != i as i64 || g.id == dragged) {
                     g.sort_order = i as i64;
                     outcome.groups.push(g.id.clone());
                 }
-            }
         }
         // A folder that changes collection takes its whole subtree's
         // requests along: they carry their collection id themselves.
@@ -415,12 +442,11 @@ pub fn apply_drop(
     let order = insert_at_anchor(ids, dragged, &plan.anchor);
     dest.push(req);
     for (i, id) in order.iter().enumerate() {
-        if let Some(r) = dest.iter_mut().find(|r| &r.id == id) {
-            if r.sort_order != i as i64 || r.id == dragged {
+        if let Some(r) = dest.iter_mut().find(|r| &r.id == id)
+            && (r.sort_order != i as i64 || r.id == dragged) {
                 r.sort_order = i as i64;
                 outcome.requests.push(r.id.clone());
             }
-        }
     }
     outcome
 }
@@ -441,6 +467,7 @@ mod drop_tests {
             id: id.to_owned(),
             name: id.to_owned(),
             created_at: 0,
+            source: None,
         }
     }
 

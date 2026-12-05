@@ -1,5 +1,6 @@
 //! The storage ports over SQLite, and the thread that runs them.
 
+use rustman_core::domain::collection::CollectionSource;
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::store::{Change, HistoryStore, SessionStore, Workspace, WorkspaceStore};
 use rustman_store::{SqliteStore, StoreThread};
@@ -57,6 +58,49 @@ fn a_workspace_written_as_changes_loads_back() {
     assert_eq!(request_ids(&ws), ids(&requests, |r| r.id.as_str()));
     assert_eq!(ws.groups.len(), sample.all_groups().len());
     assert_eq!(ws.environments.len(), environments().len());
+}
+
+#[test]
+fn a_collection_source_is_stored_set_and_cleared_with_the_collection() {
+    let mut store = store();
+    let mut collection = sample_collection().collection;
+    store
+        .apply(&[Change::PutCollection(collection.clone())])
+        .unwrap();
+    assert!(
+        store.load_workspace().unwrap().collections[0]
+            .source
+            .is_none()
+    );
+
+    let source = CollectionSource {
+        url: "https://{{host}}/openapi.yaml".into(),
+        format: "OpenAPI spec".into(),
+        fetched_at: 1_785_000_200_000,
+        etag: Some("W/\"42\"".into()),
+        last_modified: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
+        headers: vec![rustman_testkit::kv(
+            "h1",
+            "Authorization",
+            "Bearer {{token}}",
+            true,
+        )],
+        operations: [("req-get".to_owned(), "listProducts".to_owned())].into(),
+    };
+    collection.source = Some(source.clone());
+    store
+        .apply(&[Change::PutCollection(collection.clone())])
+        .unwrap();
+    let loaded = store.load_workspace().unwrap().collections.remove(0);
+    assert_eq!(loaded.source, Some(source), "an upsert sets the source");
+
+    collection.source = None;
+    store.apply(&[Change::PutCollection(collection)]).unwrap();
+    assert!(
+        store.load_workspace().unwrap().collections[0]
+            .source
+            .is_none()
+    );
 }
 
 #[test]

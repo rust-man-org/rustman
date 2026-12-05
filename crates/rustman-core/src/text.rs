@@ -52,6 +52,21 @@ pub fn human_size(bytes: usize) -> String {
     }
 }
 
+/// The first `shown` of `items` joined with `; `, then how many are left
+/// out: `a; b; c; and 2 more`.
+pub fn listed(items: &[String], shown: usize) -> String {
+    let mut out = items
+        .iter()
+        .take(shown)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("; ");
+    if items.len() > shown {
+        out.push_str(&format!("; and {} more", items.len() - shown));
+    }
+    out
+}
+
 /// Whether Windows reserves `stem` for a device (`con`, `nul`, `com1`, …), in
 /// which case no file can be named `stem` or `stem.<anything>`.
 pub fn is_windows_device_name(stem: &str) -> bool {
@@ -92,6 +107,14 @@ mod tests {
         assert_eq!(human_size(1023), "1023 B");
         assert_eq!(human_size(1536), "1.5 KB");
         assert_eq!(human_size(5_242_880), "5.0 MB");
+    }
+
+    #[test]
+    fn a_list_names_the_first_few_and_counts_the_rest() {
+        let items: Vec<String> = (1..=5).map(|i| format!("w{i}")).collect();
+        assert_eq!(listed(&items[..1], 3), "w1");
+        assert_eq!(listed(&items[..3], 3), "w1; w2; w3");
+        assert_eq!(listed(&items, 3), "w1; w2; w3; and 2 more");
     }
 
     #[test]

@@ -3,7 +3,11 @@
 //! against golden files), JSON comparison helpers and self-cleaning temp dirs.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
@@ -103,6 +107,49 @@ fn difference_at(at: &str, a: &Value, b: &Value) -> Option<(String, String, Stri
         }
         _ => (a != b).then(|| (at.to_owned(), a.to_string(), b.to_string())),
     }
+}
+
+// ── HTTP ──────────────────────────────────────────────────────────────────────
+
+/// Answers one request on a free local port with `response`, a raw HTTP
+/// response, returning the URL to send to and a handle that yields the raw
+/// request. Join it only once a response arrived, so it can't wait forever.
+pub fn serve_once(response: impl Into<Vec<u8>>) -> (String, JoinHandle<String>) {
+    let response = response.into();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let url = format!("http://{}", listener.local_addr().expect("local address"));
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a client connects");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("set a read timeout");
+        let mut raw = Vec::new();
+        let mut buf = [0; 4096];
+        while !is_whole_request(&raw) {
+            let n = stream.read(&mut buf).expect("read the request");
+            assert!(n > 0, "the client closed before sending the whole request");
+            raw.extend_from_slice(&buf[..n]);
+        }
+        stream.write_all(&response).expect("write the response");
+        String::from_utf8_lossy(&raw).into_owned()
+    });
+    (url, server)
+}
+
+fn is_whole_request(raw: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(raw);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let length = head
+        .lines()
+        .find_map(|line| {
+            let line = line.to_ascii_lowercase();
+            line.strip_prefix("content-length:")
+                .map(|v| v.trim().parse().unwrap_or(0))
+        })
+        .unwrap_or(0);
+    body.len() >= length
 }
 
 // ── Exhaustive variant lists ──────────────────────────────────────────────────
@@ -377,6 +424,7 @@ pub fn sample_collection() -> ImportedCollection {
             id: COLLECTION_ID.into(),
             name: "Storefront API".into(),
             created_at: 1_785_000_000_000,
+            source: None,
         },
         requests: vec![root_first, root_second],
         groups: vec![
@@ -419,6 +467,7 @@ pub fn second_collection() -> ImportedCollection {
             id: "col-auth".into(),
             name: "Auth service".into(),
             created_at: 1_785_000_100_000,
+            source: None,
         },
         requests: vec![req],
         groups: Vec::new(),

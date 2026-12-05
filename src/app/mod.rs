@@ -23,6 +23,8 @@ mod subscription;
 pub(crate) mod tree;
 mod update;
 
+pub(crate) use boot::data_dir;
+
 /// Transient state of the main window's chrome. Never persisted.
 #[derive(Debug, Default)]
 pub struct Chrome {
@@ -135,6 +137,9 @@ pub struct AppState {
     pub import_dialog_open: bool,
     /// A background command parse is running (see `ImportCommandParsed`).
     pub importing: bool,
+    pub url_import: crate::state::source::UrlImport,
+    /// The Refresh dialog of a collection imported from a URL.
+    pub refresh: Option<crate::state::source::SourceRefresh>,
     pub git_user_name: String,
     pub git_user_email: String,
     pub git_history_search: String,
@@ -219,6 +224,7 @@ impl AppState {
             || self.sidebar.folder_dialog.is_some()
             || self.sidebar.confirm_delete.is_some()
             || self.sidebar.import_clash.is_some()
+            || self.refresh.is_some()
             || self.curl_modal_open
             || self.import_dialog_open
             || self.settings_page.is_some()
@@ -309,6 +315,8 @@ impl AppState {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
+                    || (tab.body_type == crate::domain::request::BodyType::FormData
+                        && tab.form_viewers.values().any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
@@ -319,6 +327,27 @@ impl AppState {
             && tab.response_editor.has_keyboard_focus();
 
         request_panel_focused || response_panel_focused
+    }
+
+    /// Whether undo (or, with `redo`, redo) stays with the focused code
+    /// editor instead of going to the request. A body or GraphQL variables
+    /// editor with no history left that way gives the key up when the
+    /// request's next step that way restores body text, so an import that
+    /// rebuilt the editor is undone right where it landed.
+    pub(crate) fn code_editor_keeps_history_key(&self, redo: bool) -> bool {
+        if !self.any_visible_code_editor_focused() {
+            return false;
+        }
+        let tab = self.tabs.active_tab();
+        let (steps, own): (&[_], fn(&iced_code_editor::CodeEditor) -> bool) = if redo {
+            (&tab.redo, iced_code_editor::CodeEditor::can_redo)
+        } else {
+            (&tab.undo, iced_code_editor::CodeEditor::can_undo)
+        };
+        let spent = |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
+        let body_editor_spent = tab.active_request_tab == crate::message::RequestTab::Body
+            && (spent(&tab.body_editor) || spent(&tab.graphql_variables_editor));
+        !(body_editor_spent && steps.last().is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
     }
 }
 
@@ -385,7 +414,7 @@ fn app_icon() -> Option<iced::window::Icon> {
     match iced::window::icon::from_file_data(ICON_BYTES, Some(image::ImageFormat::Png)) {
         Ok(icon) => Some(icon),
         Err(err) => {
-            eprintln!("app icon: could not build an icon from public/icon.png: {err}");
+            log::warn!("could not build the app icon from public/icon.png: {err}");
             None
         }
     }

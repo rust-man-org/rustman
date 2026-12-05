@@ -254,7 +254,7 @@ fn labeled_input<'a>(
     label: &'static str,
     placeholder: &'static str,
     value: &'a str,
-    on_input: impl Fn(String) -> Message + 'a,
+    on_input: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
     labeled_input_secure(label, placeholder, value, false, on_input)
 }
@@ -264,12 +264,13 @@ fn labeled_input_secure<'a>(
     placeholder: &'static str,
     value: &'a str,
     secure: bool,
-    on_input: impl Fn(String) -> Message + 'a,
+    on_input: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
     row![
         field_label(label),
         text_input(placeholder, value)
             .on_input(on_input)
+            .on_paste(move |s| on_input(s).pasted())
             .secure(secure)
             .size(TEXT_SM)
             .padding([6, 10])

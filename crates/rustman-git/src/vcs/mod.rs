@@ -20,7 +20,7 @@ use git2::{ErrorCode, Repository};
 
 pub use error::GitError;
 pub use files::{
-    FileProblem, LoadedCollections, Skipped, UnreadableFile, load_collections_from,
+    FileProblem, LoadedCollections, Skipped, UnreadableFile, is_trackable, load_collections_from,
     read_commit_collections, read_commit_global_script, read_global_script, write_working_tree,
 };
 pub use history::{

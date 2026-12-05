@@ -165,18 +165,22 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         mut env: Option<&mut AppEnvironment>,
     ) -> Run {
         let pre_request = prepare(host, &global.pre_request, &mut request, env.as_deref_mut());
+        let sent = request.resolve(env.as_deref());
+        let url = sent.full_url();
         if pre_request.error.is_some() {
             return Run {
                 request,
+                url,
                 pre_request,
                 response: None,
                 tests: ScriptsOutcome::default(),
             };
         }
-        let response = HttpResponse::from(self.execute(request.resolve(env.as_deref())).await);
+        let response = HttpResponse::from(self.execute(sent).await);
         let tests = run_tests(host, &global.test, &request, &response, env);
         Run {
             request,
+            url,
             pre_request,
             response: Some(response),
             tests,
@@ -189,6 +193,9 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
 pub struct Run {
     /// The request as sent, with the pre-request scripts' changes.
     pub request: Request,
+    /// Where it went, query included, with the environment as the
+    /// pre-request scripts left it, before the test scripts change it.
+    pub url: String,
     pub pre_request: ScriptsOutcome,
     /// `None` when a pre-request script failed, so nothing was sent.
     pub response: Option<HttpResponse>,
@@ -454,6 +461,7 @@ mod tests {
         let run = block_on(runner.run(&host, &global, request, Some(&mut env)));
 
         assert_eq!(*runner.transport.sent.borrow(), ["https://x.io/new"]);
+        assert_eq!(run.url, "https://x.io/new");
         assert_eq!(run.response.map(|r| r.status), Some(200));
         assert_eq!(
             run.tests.tests,
@@ -464,6 +472,24 @@ mod tests {
         );
         assert!(run.pre_request.env_changed);
         assert_eq!(env.variables["token"], "new");
+    }
+
+    #[test]
+    fn the_url_a_run_reports_is_the_one_sent_not_what_its_tests_set() {
+        let runner = scripted_runner();
+        let host = FakeHost {
+            effects: vec![("own test", vec![set_env("token", "after")])],
+            ..FakeHost::default()
+        };
+        let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
+        request.url = "x.io/{{token}}".into();
+        request.scripts.test = "own test".into();
+        let mut env = env();
+
+        let run = block_on(runner.run(&host, &Scripts::default(), request, Some(&mut env)));
+
+        assert_eq!(env.variables["token"], "after");
+        assert_eq!(*runner.transport.sent.borrow(), [run.url.as_str()]);
     }
 
     #[test]

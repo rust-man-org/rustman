@@ -108,6 +108,21 @@ impl ImportedCollection {
         }
         out
     }
+
+    /// [`Self::all_requests`], mutably, in the same order.
+    pub fn all_requests_mut(&mut self) -> Vec<&mut SavedRequest> {
+        fn walk<'a>(g: &'a mut ImportedGroup, out: &mut Vec<&'a mut SavedRequest>) {
+            out.extend(&mut g.requests);
+            for child in &mut g.groups {
+                walk(child, out);
+            }
+        }
+        let mut out: Vec<&mut SavedRequest> = self.requests.iter_mut().collect();
+        for g in &mut self.groups {
+            walk(g, &mut out);
+        }
+        out
+    }
 }
 
 /// The groups directly under a parent, each with its own subtree.
@@ -193,6 +208,7 @@ mod tests {
             id: "c".into(),
             name: "c".into(),
             created_at: 0,
+            source: None,
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 
@@ -201,5 +217,12 @@ mod tests {
         assert_eq!(tree.groups[0].groups[0].requests[0].id, "in-a1");
         let order: Vec<_> = tree.all_requests().iter().map(|r| r.id.as_str()).collect();
         assert_eq!(order, ["r1", "r2", "in-a1", "in-b"]);
+        let mut tree = tree;
+        let order_mut: Vec<_> = tree
+            .all_requests_mut()
+            .into_iter()
+            .map(|r| r.id.clone())
+            .collect();
+        assert_eq!(order_mut, ["r1", "r2", "in-a1", "in-b"]);
     }
 }

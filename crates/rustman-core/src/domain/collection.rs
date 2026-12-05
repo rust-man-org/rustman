@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashMap};
+
 use serde::{Deserialize, Serialize};
 
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
@@ -13,6 +15,44 @@ pub struct Collection {
     pub name: String,
     /// Milliseconds since the Unix epoch; collections list oldest first.
     pub created_at: i64,
+    /// Where the collection was imported from, for collections that can be
+    /// fetched again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<CollectionSource>,
+}
+
+/// The document a collection was imported from, and what the last fetch of
+/// it returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionSource {
+    /// As typed, `{{variables}}` unexpanded.
+    pub url: String,
+    /// The format the document was read as, e.g. "OpenAPI spec".
+    pub format: String,
+    /// Milliseconds since the Unix epoch.
+    pub fetched_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<String>,
+    /// Sent with every fetch. Values are kept only as `{{variable}}`
+    /// references, see [`crate::secrets::strip_source_secrets`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<KeyValue>,
+    /// The OpenAPI `operationId` each request was made from, by request id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub operations: BTreeMap<String, String>,
+}
+
+impl CollectionSource {
+    /// Follows requests to the new ids `renamed` maps their old ones to;
+    /// the `operationId`s of requests it doesn't name are dropped.
+    pub fn rekey_operations(&mut self, renamed: &HashMap<String, String>) {
+        self.operations = std::mem::take(&mut self.operations)
+            .into_iter()
+            .filter_map(|(id, operation)| Some((renamed.get(&id)?.clone(), operation)))
+            .collect();
+    }
 }
 
 /// Whether `id` may identify a collection. Ids name files in git
@@ -33,6 +73,7 @@ impl Collection {
             id: uuid::Uuid::new_v4().to_string(),
             name,
             created_at: crate::time::now_millis(),
+            source: None,
         }
     }
 }

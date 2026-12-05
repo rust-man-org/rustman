@@ -131,7 +131,7 @@ impl Drop for Store {
     /// restart the app (or by a test) never races its own last writes.
     fn drop(&mut self) {
         if let Err(e) = self.flush() {
-            eprintln!("rustman: queued writes were lost: {e}");
+            log::error!("queued writes were lost: {e}");
         }
     }
 }

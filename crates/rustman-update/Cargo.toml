@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+log.workspace = true
 reqwest.workspace = true
 self-replace.workspace = true
 serde.workspace = true

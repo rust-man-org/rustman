@@ -88,7 +88,7 @@ fn lock(data_dir: &Path) -> io::Result<Option<DataDirLock>> {
         Ok(()) => Ok(Some(DataDirLock { _file: Some(file) })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => {
-            eprintln!("rustman: cannot lock {}: {e}", data_dir.display());
+            log::warn!("cannot lock {}: {e}", data_dir.display());
             Ok(Some(DataDirLock { _file: None }))
         }
     }
@@ -102,7 +102,7 @@ fn open_read_only(data_dir: &Path) -> rusqlite::Result<Connection> {
 }
 
 /// Creates `dir` readable by its owner only, when it doesn't exist yet.
-pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }

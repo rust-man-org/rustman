@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -45,6 +46,16 @@ pub(crate) struct RunOptions {
     pub(crate) scripts: bool,
     pub(crate) json: bool,
     pub(crate) data_dir: Option<PathBuf>,
+}
+
+/// The arguments as text, or an error naming the first that isn't UTF-8.
+pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("argument '{}' is not valid UTF-8", arg.to_string_lossy()))
+        })
+        .collect()
 }
 
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {

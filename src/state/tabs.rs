@@ -4,7 +4,7 @@ use iced_code_editor::CodeEditor;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::consts::{VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
+use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
 use crate::domain::{
     collection::SavedRequest,
     request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue},
@@ -68,31 +68,38 @@ impl WsMessage {
 
 /// A socket's messages, newest last, at most [`FEED_MESSAGES`] of them.
 #[derive(Debug, Default)]
-pub struct WsFeed(std::collections::VecDeque<WsMessage>);
+pub struct WsFeed {
+    messages: std::collections::VecDeque<WsMessage>,
+    /// Messages ever pushed, so each one has a number that stays its own.
+    pushed: u64,
+}
 
 impl WsFeed {
     pub fn push(&mut self, message: WsMessage) {
-        if self.0.len() == FEED_MESSAGES {
-            self.0.pop_front();
+        if self.messages.len() == FEED_MESSAGES {
+            self.messages.pop_front();
         }
-        self.0.push_back(message);
+        self.messages.push_back(message);
+        self.pushed += 1;
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.messages.clear();
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.messages.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.messages.is_empty()
     }
 
-    /// The newest `n` messages, oldest first.
-    pub fn newest(&self, n: usize) -> impl Iterator<Item = &WsMessage> {
-        self.0.iter().skip(self.0.len().saturating_sub(n))
+    /// The newest `n` messages, oldest first, each with its sequence number.
+    pub fn newest(&self, n: usize) -> impl Iterator<Item = (u64, &WsMessage)> {
+        let skip = self.messages.len().saturating_sub(n);
+        let first = self.pushed - self.messages.len() as u64 + skip as u64;
+        (first..).zip(self.messages.iter().skip(skip))
     }
 }
 
@@ -204,12 +211,12 @@ pub struct RequestTabState {
     pub script_error: Option<String>,
     /// `print(...)` calls from the last pre-request + test script run,
     /// in order, for debugging a script without needing an assertion.
-    pub script_logs: Vec<String>,
-    /// `script_logs` joined into one selectable/copyable text_editor's
-    /// content — kept in sync wherever `script_logs` is set. A plain `text`
-    /// widget can't be selected/copied in this iced version, and there's no
-    /// read-only mode, so this is edited-but-ignored: actions apply so the
-    /// selection renders correctly, but nothing reads the result back out.
+    pub script_logs: Vec<rustman_core::script::ScriptLog>,
+    /// `script_logs` as one selectable text_editor's content, capped (see
+    /// `console::shown_text`) and kept in sync wherever `script_logs` is
+    /// set. A plain `text` widget can't be selected or copied in this iced
+    /// version, and there's no read-only mode, so only non-edit actions are
+    /// performed on it.
     pub console_editor: text_editor::Content,
     pub ws: WsState,
     pub saved_as: Option<(String, String)>,
@@ -242,14 +249,29 @@ pub enum EditKind {
     Cookie,
     JwtSecret,
     JwtSubject,
-    JwtAlgo,
+    /// A form row's field, by the row's id.
+    FormKey(String),
+    FormValue(String),
+    /// The body or GraphQL variables editor, which keep their own history.
+    Body,
 }
 
-/// A restorable checkpoint of the text-editable request fields. The body is
-/// kept only by checkpoints of edits that replace it whole (imports): copying
-/// it into every keystroke checkpoint would cost a full body each. Other body
-/// and script edits go through the editors' own undo history.
-#[derive(Clone)]
+/// What a checkpoint keeps besides the request line, params, headers, auth
+/// and body type. Form rows and body text can each run to megabytes, so only
+/// the checkpoints of edits that change them copy them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeps {
+    Fields,
+    Form,
+    /// The form rows and the body and GraphQL variables text too.
+    Body,
+}
+
+/// A restorable checkpoint of the request fields. Form rows and body text
+/// are kept only by the checkpoints of edits that change them (see
+/// [`Keeps`]); body and script typing otherwise goes through the editors'
+/// own undo history.
+#[derive(Clone, PartialEq)]
 pub struct EditSnapshot {
     url: String,
     method: HttpMethod,
@@ -266,10 +288,25 @@ pub struct EditSnapshot {
     jwt_secret: String,
     jwt_subject: String,
     jwt_algo: String,
+    body_type: BodyType,
+    form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
 }
 
 impl EditSnapshot {
+    /// Whether restoring it brings body text back.
+    pub fn keeps_body(&self) -> bool {
+        self.body.is_some()
+    }
+
+    fn keeps(&self) -> Keeps {
+        match (&self.body, &self.form_fields) {
+            (Some(_), _) => Keeps::Body,
+            (None, Some(_)) => Keeps::Form,
+            (None, None) => Keeps::Fields,
+        }
+    }
+
     /// About how much text it holds.
     fn bytes(&self) -> usize {
         let rows = |rows: &[KeyValue]| rows.iter().map(|r| r.key.len() + r.value.len()).sum::<usize>();
@@ -285,15 +322,13 @@ impl EditSnapshot {
             &self.jwt_subject,
             &self.jwt_algo,
         ];
-        let body = self.body.as_ref().map_or(0, |b| {
-            let form: usize = b
-                .form_fields
-                .iter()
+        let form = self.form_fields.as_ref().map_or(0, |form| {
+            form.iter()
                 .map(|f| f.key.len() + f.value.len() + f.file_data.as_ref().map_or(0, String::len))
-                .sum();
-            b.text.len() + b.graphql_variables.len() + form
+                .sum()
         });
-        fields.iter().map(|f| f.len()).sum::<usize>() + rows(&self.params) + rows(&self.headers) + body
+        let body = self.body.as_ref().map_or(0, |b| b.text.len() + b.graphql_variables.len());
+        fields.iter().map(|f| f.len()).sum::<usize>() + rows(&self.params) + rows(&self.headers) + form + body
     }
 }
 
@@ -302,12 +337,10 @@ impl EditSnapshot {
 const UNDO_ENTRIES: usize = 200;
 const UNDO_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct BodySnapshot {
-    body_type: BodyType,
     text: String,
     graphql_variables: String,
-    form_fields: Vec<FormField>,
 }
 
 /// The tab strip's label for one tab: the title fitted to the tab, and the
@@ -373,6 +406,34 @@ impl RequestTabState {
                 test: self.test_editor.content(),
             },
         }
+    }
+
+    /// Whether the tab holds `saved` as it was saved or, given `None`, a
+    /// blank request. The name doesn't count, and params count by content:
+    /// opening a request rebuilds them from its URL under fresh ids.
+    pub fn matches_saved(&self, saved: Option<&SavedRequest>) -> bool {
+        fn rows(rows: &[KeyValue]) -> Vec<(&str, &str, bool)> {
+            rows.iter().map(|r| (r.key.as_str(), r.value.as_str(), r.enabled)).collect()
+        }
+        let saved = saved.cloned().unwrap_or_else(|| SavedRequest::new_in(String::new(), String::new()));
+        let (opened_url, opened_params) = crate::domain::request::reconcile_url_params(&saved.url, &saved.params);
+        let query = (self.url.as_str(), rows(&self.params));
+        if query != (saved.url.as_str(), rows(&saved.params)) && query != (opened_url.as_str(), rows(&opened_params)) {
+            return false;
+        }
+        if self.jwt_algo != saved.jwt_algo {
+            return false;
+        }
+        let saved = rustman_core::domain::model::Request::from(saved);
+        let mut mine = self.to_request();
+        mine.id.clone_from(&saved.id);
+        mine.collection_id.clone_from(&saved.collection_id);
+        mine.group_id.clone_from(&saved.group_id);
+        mine.sort_order = saved.sort_order;
+        mine.name.clone_from(&saved.name);
+        mine.url.clone_from(&saved.url);
+        mine.params.clone_from(&saved.params);
+        mine == saved
     }
 
     /// Never saved, no URL, no edits, no response.
@@ -470,8 +531,9 @@ impl RequestTabState {
         self.url_editor = text_editor::Content::with_text(&self.url);
     }
 
-    /// Capture the text-editable fields for the undo history.
-    pub fn edit_snapshot(&self) -> EditSnapshot {
+    /// Capture the request fields for the undo history, with what `keeps`
+    /// asks for.
+    pub fn edit_snapshot(&self, keeps: Keeps) -> EditSnapshot {
         EditSnapshot {
             url: self.url.clone(),
             method: self.method.clone(),
@@ -488,15 +550,31 @@ impl RequestTabState {
             jwt_secret: self.jwt_secret.clone(),
             jwt_subject: self.jwt_subject.clone(),
             jwt_algo: self.jwt_algo.clone(),
-            body: None,
+            body_type: self.body_type.clone(),
+            form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
+            body: (keeps == Keeps::Body).then(|| {
+                Box::new(BodySnapshot {
+                    text: self.body_editor.content(),
+                    graphql_variables: self.graphql_variables_editor.content(),
+                })
+            }),
         }
     }
 
     /// Restore a checkpoint and return one of the state it replaced, for the
-    /// opposite stack. The body is swapped only if the checkpoint kept it.
+    /// opposite stack. Form rows and body text are swapped only if the
+    /// checkpoint kept them.
     pub fn restore_edit(&mut self, s: EditSnapshot) -> EditSnapshot {
         use std::mem::replace;
+        let body_type = replace(&mut self.body_type, s.body_type);
+        let form_fields = s.form_fields.map(|form| replace(&mut self.form_fields, form));
+        if form_fields.is_some() {
+            self.resync_form_viewers();
+        }
         let body = s.body.map(|body| Box::new(self.swap_body(*body)));
+        if body.is_none() && body_type != self.body_type {
+            self.body_editor.set_syntax(body_syntax(&self.body_type));
+        }
         let replaced = EditSnapshot {
             url: replace(&mut self.url, s.url),
             method: replace(&mut self.method, s.method),
@@ -513,6 +591,8 @@ impl RequestTabState {
             jwt_secret: replace(&mut self.jwt_secret, s.jwt_secret),
             jwt_subject: replace(&mut self.jwt_subject, s.jwt_subject),
             jwt_algo: replace(&mut self.jwt_algo, s.jwt_algo),
+            body_type,
+            form_fields,
             body,
         };
         self.url_editor = text_editor::Content::with_text(&self.url);
@@ -523,33 +603,55 @@ impl RequestTabState {
         // A format of the body being swapped out must not land on this one.
         self.jobs.cancel(JobKind::Format);
         let replaced = BodySnapshot {
-            body_type: std::mem::replace(&mut self.body_type, body.body_type),
             text: self.body_editor.content(),
             graphql_variables: self.graphql_variables_editor.content(),
-            form_fields: std::mem::replace(&mut self.form_fields, body.form_fields),
         };
         self.reset_body_editor(&body.text);
         self.graphql_variables_editor = make_code_editor(&body.graphql_variables, "json");
-        self.form_viewers.clear();
         replaced
     }
 
-    /// Push the current state onto the undo stack (capped) and clear the redo stack.
-    pub fn push_undo(&mut self) {
-        self.push_checkpoint(self.edit_snapshot());
+    /// Shows restored form rows in the expanded editors still open on them.
+    fn resync_form_viewers(&mut self) {
+        let fields = &self.form_fields;
+        self.form_viewers.retain(|id, viewer| match fields.iter().find(|f| &f.id == id) {
+            Some(field) => {
+                viewer.show_page(&field.value, viewer.page());
+                true
+            }
+            None => false,
+        });
     }
 
-    /// [`Self::push_undo`] for an edit that replaces the whole body, so
-    /// undoing it brings the old body back too.
-    pub fn push_body_undo(&mut self) {
-        let mut checkpoint = self.edit_snapshot();
-        checkpoint.body = Some(Box::new(BodySnapshot {
-            body_type: self.body_type.clone(),
-            text: self.body_editor.content(),
-            graphql_variables: self.graphql_variables_editor.content(),
-            form_fields: self.form_fields.clone(),
-        }));
-        self.push_checkpoint(checkpoint);
+    /// Push the current state, with what `keeps` asks for, onto the undo
+    /// stack (capped) and clear the redo stack.
+    pub fn checkpoint(&mut self, keeps: Keeps) {
+        self.push_checkpoint(self.edit_snapshot(keeps));
+    }
+
+    /// Whether any step, either way, would restore body text: body edits
+    /// then need steps of their own, or undoing an import would take them
+    /// along.
+    pub fn history_restores_body(&self) -> bool {
+        self.undo.iter().chain(&self.redo).any(EditSnapshot::keeps_body)
+    }
+
+    /// Undoes (or, `forward`, redoes) the newest step that still changes
+    /// something, dropping the ones that would restore what the tab already
+    /// holds. Returns whether one was taken.
+    pub fn step_history(&mut self, forward: bool) -> bool {
+        loop {
+            let Some(step) = (if forward { self.redo.pop() } else { self.undo.pop() }) else {
+                return false;
+            };
+            if self.edit_snapshot(step.keeps()) == step {
+                continue;
+            }
+            let replaced = self.restore_edit(step);
+            if forward { self.undo.push(replaced) } else { self.redo.push(replaced) }
+            self.last_edit = None;
+            return true;
+        }
     }
 
     /// Pushes `checkpoint`, dropping the oldest ones past the entry and byte
@@ -567,19 +669,23 @@ impl RequestTabState {
     }
 
     /// Replaces `script_logs` wholesale and rebuilds `console_editor` to match.
-    pub fn set_script_logs(&mut self, logs: Vec<String>) {
-        self.console_editor = text_editor::Content::with_text(&logs.join("\n"));
+    pub fn set_script_logs(&mut self, logs: Vec<rustman_core::script::ScriptLog>) {
         self.script_logs = logs;
+        self.rebuild_console();
     }
 
     /// Appends to `script_logs` (e.g. a test script's logs on top of a
     /// pre-request script's) and rebuilds `console_editor` to match.
-    pub fn extend_script_logs(&mut self, logs: Vec<String>) {
+    pub fn extend_script_logs(&mut self, logs: Vec<rustman_core::script::ScriptLog>) {
         self.script_logs.extend(logs);
-        self.console_editor = text_editor::Content::with_text(&self.script_logs.join("\n"));
+        self.rebuild_console();
     }
 
-    pub fn set_viewer_content(&mut self, text: &str, is_json: bool) {
+    fn rebuild_console(&mut self) {
+        self.console_editor = text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
+    }
+
+    pub fn set_viewer_content(&mut self, text: String, is_json: bool) {
         // Very large bodies must not go into the editor verbatim.
         //
         // The editor keeps one `VisualLine` per wrapped segment and sizes its
@@ -590,7 +696,7 @@ impl RequestTabState {
         // text is kept in `viewer_full` and the editor holds one page at a
         // time; page navigation (not a bigger limit) is what makes the whole
         // body inspectable.
-        self.viewer_full = text.to_owned();
+        self.viewer_full = text;
         self.viewer_full_is_json = is_json;
         self.viewer_page_starts = page_starts(&self.viewer_full);
         self.viewer_page = 0;
@@ -615,7 +721,7 @@ impl RequestTabState {
             .viewer_page_starts
             .get(self.viewer_page + 1)
             .copied()
-            .unwrap_or_else(|| self.viewer_full.len());
+            .unwrap_or(self.viewer_full.len());
         (start, end.min(self.viewer_full.len()))
     }
 
@@ -644,29 +750,28 @@ impl RequestTabState {
         self.response_editor = make_code_editor(&display, syntax);
     }
 
-    /// Toggle the expanded editor for form field `index`. Expanding computes
+    /// Toggle the expanded editor for form field `id`. Expanding computes
     /// page starts once from the current value; preview-mode values have no
     /// inline input, so nothing outside the editor can mutate the value and
     /// stale those starts while it is open.
-    pub fn toggle_form_expand(&mut self, index: usize) {
-        let Some(field) = self.form_fields.get(index) else {
+    pub fn toggle_form_expand(&mut self, id: &str) {
+        let Some(field) = self.form_fields.iter().find(|f| f.id == id) else {
             return;
         };
-        let id = field.id.clone();
-        if self.form_viewers.remove(&id).is_none() {
+        if self.form_viewers.remove(id).is_none() {
             self.form_viewers
-                .insert(id, FormValueEditor::open(&field.value));
+                .insert(field.id.clone(), FormValueEditor::open(&field.value));
         }
     }
 
-    /// Step the expanded viewer for field `index` one page, clamped. The page
+    /// Step the expanded viewer for field `id` one page, clamped. The page
     /// editor is rebuilt once per turn — never per frame — so interaction
     /// stays bounded no matter how large the value is.
-    pub fn turn_form_page(&mut self, index: usize, next: bool) {
-        let Some(field) = self.form_fields.get(index) else {
+    pub fn turn_form_page(&mut self, id: &str, next: bool) {
+        let Some(field) = self.form_fields.iter().find(|f| f.id == id) else {
             return;
         };
-        if let Some(viewer) = self.form_viewers.get_mut(&field.id) {
+        if let Some(viewer) = self.form_viewers.get_mut(id) {
             viewer.turn(&field.value, next);
         }
     }
@@ -676,14 +781,13 @@ impl RequestTabState {
     /// value changed (which marks the tab modified).
     pub fn update_form_viewer(
         &mut self,
-        index: usize,
+        id: &str,
         message: &iced_code_editor::Message,
     ) -> (iced::Task<iced_code_editor::Message>, bool) {
-        let Some(field) = self.form_fields.get_mut(index) else {
+        let Some(field) = self.form_fields.iter_mut().find(|f| f.id == id) else {
             return (iced::Task::none(), false);
         };
-        let id = field.id.clone();
-        let Some(viewer) = self.form_viewers.get_mut(&id) else {
+        let Some(viewer) = self.form_viewers.get_mut(id) else {
             return (iced::Task::none(), false);
         };
         let (task, changed) = viewer.update_editor(&mut field.value, message);
@@ -710,10 +814,18 @@ impl RequestTabState {
         self.body_editor = ed;
     }
 
-    /// Replace the whole body through the editor's edit history (select-all +
-    /// paste) so the change stays undoable, instead of rebuilding the editor.
+    /// Replace the whole body as one undoable step: through the editor's edit
+    /// history (select-all + paste), or for a body past
+    /// [`BODY_PASTE_LIMIT`] by rebuilding the editor behind an undo
+    /// checkpoint, as an import does.
     pub fn replace_body_text(&mut self, text: String) -> iced::Task<iced_code_editor::Message> {
         if text.is_empty() {
+            self.reset_body_editor(&text);
+            return iced::Task::none();
+        }
+        if text.len() > BODY_PASTE_LIMIT {
+            self.checkpoint(Keeps::Body);
+            self.last_edit = None;
             self.reset_body_editor(&text);
             return iced::Task::none();
         }
@@ -856,6 +968,7 @@ impl RequestTabState {
             saved_as: snap.saved_as,
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
+            modified: snap.modified,
             ..Self::from_parts(EditorText {
                 url,
                 body: &snap.body,
@@ -1077,15 +1190,6 @@ pub fn editor_message_edits_content(message: &iced_code_editor::Message) -> bool
             | EditorMessage::ImeCommit(_)
     )
 }
-
-/// Largest response chunk, in bytes, fed to the editor at once.
-///
-/// The editor's cost is linear in the number of wrapped visual lines (it
-/// holds one `VisualLine` per segment and makes its canvas `lines * height`
-/// tall), so an unbounded body turns into a multi-million-pixel canvas and a
-/// full re-wrap per layout change. Pages stay small enough to stay
-/// interactive; page navigation (not a bigger limit) is what makes a large
-/// body fully inspectable. Budget lives in `crate::consts`.
 
 /// Byte offsets where each viewer page starts (first is always 0), so the
 /// editor can show any slice of a large body without holding it all.
@@ -1355,6 +1459,8 @@ pub struct TabSnapshot {
     pub active_request_tab: crate::message::RequestTab,
     #[serde(default)]
     pub active_response_tab: crate::message::ResponseTab,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modified: bool,
 }
 
 fn default_jwt_algo() -> String {
@@ -1391,6 +1497,7 @@ impl From<&RequestTabState> for TabSnapshot {
             saved_as: t.saved_as.clone(),
             active_request_tab: t.active_request_tab.clone(),
             active_response_tab: t.active_response_tab.clone(),
+            modified: t.modified,
         }
     }
 }
@@ -1549,13 +1656,13 @@ mod viewer_page_tests {
     fn set_viewer_content_pages_and_navigates() {
         let mut tab = RequestTabState::new();
 
-        tab.set_viewer_content("small", false);
+        tab.set_viewer_content("small".to_owned(), false);
         assert_eq!(tab.response_truncated_bytes, None);
         assert_eq!(tab.viewer_page_count(), 1);
         assert_eq!(tab.response_editor.content(), "small");
 
         let huge = "y".repeat(VIEWER_PAGE_BYTES + 1_000);
-        tab.set_viewer_content(&huge, false);
+        tab.set_viewer_content(huge.clone(), false);
         assert_eq!(tab.viewer_page_count(), 2);
         assert_eq!(tab.response_truncated_bytes, Some(huge.len()));
         // The editor must hold only the current page, not the whole body.
@@ -1592,7 +1699,7 @@ mod viewer_page_tests {
         });
 
         assert!(!tab.form_viewers.contains_key("f1"));
-        tab.toggle_form_expand(0);
+        tab.toggle_form_expand("f1");
         {
             let viewer = tab.form_viewers.get("f1").expect("expanded");
             assert_eq!(viewer.page(), 0);
@@ -1601,23 +1708,23 @@ mod viewer_page_tests {
             assert_eq!(viewer.editor().content(), value[start..end]);
         }
 
-        tab.turn_form_page(0, true);
+        tab.turn_form_page("f1", true);
         assert_eq!(tab.form_viewers["f1"].page(), 1);
         {
             let viewer = &tab.form_viewers["f1"];
             let (start, end) = viewer.page_span(&value);
             assert_eq!(viewer.editor().content(), value[start..end]);
         }
-        tab.turn_form_page(0, true);
+        tab.turn_form_page("f1", true);
         assert_eq!(tab.form_viewers["f1"].page(), 1, "clamps at last page");
-        tab.turn_form_page(0, false);
+        tab.turn_form_page("f1", false);
         assert_eq!(tab.form_viewers["f1"].page(), 0);
 
         // Typing in the page editor writes back into the field value at once.
         // (`Paste`, like the body-replacement path, needs no focus; character
         // input does, which a headless test can't provide.)
         assert!(!tab.modified);
-        let _ = tab.update_form_viewer(0, &EditorMessage::Paste("x".to_owned()));
+        let _ = tab.update_form_viewer("f1", &EditorMessage::Paste("x".to_owned()));
         assert_eq!(tab.form_fields[0].value.len(), value.len() + 1);
         assert!(tab.form_fields[0].value.contains('x'));
         assert!(tab.modified, "a content edit marks the tab modified");
@@ -1630,24 +1737,24 @@ mod viewer_page_tests {
         // Navigation is not a content edit: no write-back, no modified flag.
         let clean = tab.form_fields[0].value.clone();
         tab.modified = false;
-        let _ = tab.update_form_viewer(0, &EditorMessage::SelectAll);
+        let _ = tab.update_form_viewer("f1", &EditorMessage::SelectAll);
         assert_eq!(tab.form_fields[0].value, clean);
         assert!(!tab.modified);
 
         // The editor's own undo reverts the value through the same path.
-        let _ = tab.update_form_viewer(0, &EditorMessage::Undo);
+        let _ = tab.update_form_viewer("f1", &EditorMessage::Undo);
         assert_eq!(tab.form_fields[0].value, value);
 
         // Growing a page past the budget still pages cleanly: every byte
         // stays reachable and nothing is duplicated or lost.
-        let _ = tab.update_form_viewer(0, &EditorMessage::SelectAll);
+        let _ = tab.update_form_viewer("f1", &EditorMessage::SelectAll);
         let _ = tab.update_form_viewer(
-            0,
+            "f1",
             &EditorMessage::Paste("y".repeat(VIEWER_PAGE_BYTES + 100)),
         );
         let grown = tab.form_fields[0].value.clone();
         assert!(grown.len() > VIEWER_PAGE_BYTES);
-        tab.turn_form_page(0, true);
+        tab.turn_form_page("f1", true);
         assert!(tab.form_viewers["f1"].page_count() > 1);
         let mut covered = String::new();
         let pages = tab.form_viewers["f1"].page_count();
@@ -1663,12 +1770,12 @@ mod viewer_page_tests {
             "pages must tile the edited value exactly once"
         );
 
-        // Toggling again collapses; unknown indices are no-ops.
-        tab.toggle_form_expand(0);
+        // Toggling again collapses; unknown ids are no-ops.
+        tab.toggle_form_expand("f1");
         assert!(!tab.form_viewers.contains_key("f1"));
-        tab.toggle_form_expand(99);
-        tab.turn_form_page(99, true);
-        let _ = tab.update_form_viewer(99, &EditorMessage::SelectAll);
+        tab.toggle_form_expand("missing");
+        tab.turn_form_page("missing", true);
+        let _ = tab.update_form_viewer("missing", &EditorMessage::SelectAll);
         tab.drop_form_expand("missing");
     }
 
@@ -1728,13 +1835,13 @@ mod start_tests {
         let mut tab = RequestTabState::new();
         tab.body_editor = make_code_editor(&"x".repeat(UNDO_BYTES / 4), "txt");
         for _ in 0..8 {
-            tab.push_body_undo();
+            tab.checkpoint(Keeps::Body);
         }
         let held: usize = tab.undo.iter().map(EditSnapshot::bytes).sum();
         assert!(held <= UNDO_BYTES, "{held} bytes held");
         assert_eq!(tab.undo.len(), UNDO_BYTES / tab.undo[0].bytes(), "as many as fit");
         for _ in 0..UNDO_ENTRIES + 10 {
-            tab.push_undo();
+            tab.checkpoint(Keeps::Fields);
         }
         assert_eq!(tab.undo.len(), UNDO_ENTRIES);
     }

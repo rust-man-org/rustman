@@ -13,6 +13,7 @@ rustman-core.workspace = true
 async-compression.workspace = true
 base64.workspace = true
 futures-util.workspace = true
+log.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 thiserror.workspace = true

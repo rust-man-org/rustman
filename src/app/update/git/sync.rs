@@ -1,15 +1,18 @@
 //! Applies what git brought in (a pull, a branch switch, a restore, a newly
 //! added repository) to the workspace. A collection whose file exists but
 //! can't be read is kept as it is: an unreadable file is not a deletion.
+//! Only the collections the job read are replaced or deleted, and none that
+//! was saved or deleted since: git's result is older than those.
 
 use std::collections::{HashMap, HashSet};
 
 use iced::Task;
+use serde::Serialize;
 
 use super::jobs;
 use crate::app::AppState;
-use crate::domain::collection::SavedRequest;
-use crate::domain::group::ImportedCollection;
+use crate::app::tree::saved_request;
+use crate::domain::group::{Group, ImportedCollection};
 use crate::message::{Message, RepoAddPayload, SidebarPanel, SyncPayload};
 use crate::services::repos::{self, GitRepo};
 use crate::services::vcs::{self, FileProblem, UnreadableFile};
@@ -18,6 +21,7 @@ use crate::state::git::GitJob;
 pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message> {
     let SyncPayload {
         repo_id,
+        base,
         loaded,
         label,
         global_script,
@@ -27,21 +31,33 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
         .iter()
         .filter_map(UnreadableFile::collection_id)
         .collect();
-    let (collections, elsewhere) = split_claimed(state, &repo_id, loaded.collections);
+    let changed = changed_since(state, &base);
+    let (mut collections, elsewhere) = split_claimed(state, &repo_id, loaded.collections);
+    collections.retain(|c| !changed.contains(&c.collection.id));
     let incoming: HashSet<&str> = collections
         .iter()
         .map(|c| c.collection.id.as_str())
         .collect();
 
     let mut kept = Vec::new();
-    for owned in super::owned_collection_ids(state, &repo_id) {
-        if unreadable.contains(owned.as_str()) {
-            kept.push(owned);
-        } else if !incoming.contains(owned.as_str()) {
-            super::remove_collection(state, &owned);
+    let mut edited = Vec::new();
+    for id in base.iter().map(|c| c.collection.id.as_str()) {
+        if changed.contains(id) {
+            if let Some(now) = state.collections.iter().find(|c| c.id == id) {
+                edited.push(format!(
+                    "{} changed while git ran, so it keeps your version",
+                    now.name
+                ));
+                kept.push(now.id.clone());
+            }
+        } else if unreadable.contains(id) || !vcs::is_trackable(id) {
+            kept.push(id.to_owned());
+        } else if !incoming.contains(id) {
+            super::remove_collection(state, id);
         }
     }
     let mut notes = unreadable_notes(&loaded.unreadable, &kept);
+    notes.extend(edited);
     notes.extend(elsewhere);
 
     let mut ids: Vec<String> = incoming.iter().map(|id| (*id).to_owned()).collect();
@@ -53,7 +69,7 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
     if let Some(repo) = state.git_repos.iter_mut().find(|r| r.id == repo_id) {
         repo.collection_ids = ids;
     }
-    repos::save(&state.data_dir, &state.git_repos);
+    notes.extend(super::save_repos(state));
     state.status_message = Some(with_notes(label, &notes));
     jobs::enqueue(state, GitJob::Refresh)
 }
@@ -92,7 +108,7 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
         remote_url,
         collection_ids: ids,
     });
-    repos::save(&state.data_dir, &state.git_repos);
+    notes.extend(super::save_repos(state));
     let label = if count > 0 {
         state.sidebar.panel = SidebarPanel::Collections;
         format!("Imported {count} collection(s) from {name}")
@@ -171,16 +187,40 @@ fn open_requests(state: &AppState) -> HashMap<String, String> {
         .collect()
 }
 
-/// The saved request a tab links to, if it still exists.
-fn saved_request<'a>(
-    requests: &'a HashMap<String, Vec<SavedRequest>>,
-    (collection, request): &(String, String),
-) -> Option<&'a SavedRequest> {
-    requests.get(collection)?.iter().find(|r| &r.id == request)
+fn as_json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("the workspace is plain data")
 }
 
-fn as_json(request: &SavedRequest) -> String {
-    serde_json::to_string(request).expect("a saved request is plain data")
+/// The ids in `base` whose collection the workspace no longer holds as
+/// `base` has it: saved or deleted since the job read them.
+fn changed_since(state: &AppState, base: &[ImportedCollection]) -> HashSet<String> {
+    base.iter()
+        .filter(|then| {
+            state
+                .collections
+                .iter()
+                .find(|c| c.id == then.collection.id)
+                .is_none_or(|now| {
+                    rows(&crate::app::tree::collection_from_state(state, now)) != rows(then)
+                })
+        })
+        .map(|then| then.collection.id.clone())
+        .collect()
+}
+
+/// A collection and each of its folders and requests as JSON, sorted: the
+/// same saved content compares equal whatever order its rows were read in.
+fn rows(collection: &ImportedCollection) -> Vec<String> {
+    let mut rows = vec![as_json(&collection.collection)];
+    rows.extend(
+        collection
+            .all_groups()
+            .into_iter()
+            .map(|g| as_json(&Group::from(g))),
+    );
+    rows.extend(collection.all_requests().into_iter().map(as_json));
+    rows.sort_unstable();
+    rows
 }
 
 /// Brings tabs up to date with requests git changed. A clean tab shows the
@@ -251,7 +291,7 @@ fn unreadable_notes(unreadable: &[UnreadableFile], kept: &[String]) -> Vec<Strin
         .collect()
 }
 
-fn with_notes(label: String, notes: &[String]) -> String {
+pub(super) fn with_notes(label: String, notes: &[String]) -> String {
     if notes.is_empty() {
         label
     } else {

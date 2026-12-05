@@ -26,17 +26,32 @@ pub fn is_shortcut_chord(modifiers: keyboard::Modifiers) -> bool {
     modifiers.command() || modifiers.control() || modifiers.alt()
 }
 
-/// Finds whether any focusable widget it visits has the focus.
-struct FocusProbe(bool);
+/// Finds the focused widget among the focusable ones it visits.
+struct FocusProbe(Option<Option<Id>>);
 
 impl Operation for FocusProbe {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
 
-    fn focusable(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
-        self.0 |= state.is_focused();
+    fn focusable(&mut self, id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+        if state.is_focused() {
+            self.0 = Some(id.cloned());
+        }
     }
+}
+
+/// The widget in `content` with the focus, by its id if it has one; `None`
+/// when nothing in it has the focus.
+pub fn focused_in<Message, Theme, Renderer: renderer::Renderer>(
+    content: &mut Element<'_, Message, Theme, Renderer>,
+    tree: &mut Tree,
+    layout: Layout<'_>,
+    renderer: &Renderer,
+) -> Option<Option<Id>> {
+    let mut probe = FocusProbe(None);
+    content.as_widget_mut().operate(tree, layout, renderer, &mut probe);
+    probe.0
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for TypingScope<'_, Message, Theme, Renderer>
@@ -80,13 +95,9 @@ where
         if let Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) = event
             && is_shortcut_chord(*modifiers)
             && !shell.is_event_captured()
-        {
-            let mut probe = FocusProbe(false);
-            self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, &mut probe);
-            if probe.0 {
+            && focused_in(&mut self.content, &mut tree.children[0], layout, renderer).is_some() {
                 shell.capture_event();
             }
-        }
     }
 
     fn mouse_interaction(

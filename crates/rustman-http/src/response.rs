@@ -115,17 +115,13 @@ async fn read_decoded(
         }
     };
     let wire = wire.into_inner();
-    let body = match decoded {
+    let body = match decoded.map_err(io::Error::downcast::<reqwest::Error>) {
         Ok(body) => body,
+        Err(Ok(e)) => return Err(SendError::ReadBody(e)),
         // A HEAD or 304 response is labelled with the encoding but has no
         // body to decode.
-        Err(_) if wire == 0 => Vec::new(),
-        Err(e) => {
-            return Err(match e.downcast::<reqwest::Error>() {
-                Ok(e) => SendError::ReadBody(e),
-                Err(e) => SendError::Decode(e),
-            });
-        }
+        Err(Err(_)) if wire == 0 => Vec::new(),
+        Err(Err(e)) => return Err(SendError::Decode(e)),
     };
     let size = BodySize {
         wire,
@@ -251,6 +247,17 @@ mod tests {
     async fn an_encoded_empty_body_is_empty() {
         let out = read(response(Some("gzip"), Vec::new()), 64).await.unwrap();
         assert!(out.body.is_empty() && !out.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_transport_error_before_the_first_encoded_byte_is_an_error() {
+        let failing = stream::iter([Err::<Vec<u8>, _>(io::Error::other("connection reset"))]);
+        let raw = http::Response::builder()
+            .header("content-encoding", "gzip")
+            .body(Body::wrap_stream(failing))
+            .unwrap();
+        let err = read(reqwest::Response::from(raw), 64).await.unwrap_err();
+        assert!(matches!(err, SendError::ReadBody(_)), "{err}");
     }
 
     #[tokio::test]
