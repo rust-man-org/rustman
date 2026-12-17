@@ -2,7 +2,7 @@
 
 use rustman_core::text::head_capped;
 
-use super::{ImportOutcome, httpie_export, native_import, postman, swagger};
+use super::{ImportOutcome, bruno, httpie_export, native_import, postman, swagger};
 
 /// Bytes of a file the importers look at to recognise it.
 const SNIFF_BYTES: usize = 4096;
@@ -30,7 +30,7 @@ pub struct FormatRegistry {
 }
 
 impl FormatRegistry {
-    /// Postman, Rustman, HTTPie exports and OpenAPI/Swagger.
+    /// Postman, Rustman, HTTPie exports, OpenAPI/Swagger and Bruno.
     pub fn standard() -> Self {
         Self {
             importers: vec![
@@ -38,6 +38,7 @@ impl FormatRegistry {
                 Box::new(Native),
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
+                Box::new(Bruno),
             ],
         }
     }
@@ -197,6 +198,22 @@ impl Importer for OpenApi {
     }
 }
 
+struct Bruno;
+
+impl Importer for Bruno {
+    fn name(&self) -> &'static str {
+        "Bruno collection"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        bruno::sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        bruno::import(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rustman_testkit::{sample_collection, second_collection};
@@ -291,7 +308,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Rustman collection, HTTPie export, OpenAPI spec or line list."
+            "Not a Postman collection, Rustman collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
         );
     }
 }

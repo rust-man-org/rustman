@@ -514,3 +514,45 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
         serde_json::json!([{ "name": "global", "passed": true }])
     );
 }
+
+#[test]
+fn a_bruno_project_directory_runs_and_uses_its_variables() {
+    let dir = TempDir::new("cli-bruno-dir");
+    let (base, server) = serve();
+    std::fs::write(
+        dir.path().join("bruno.json"),
+        r#"{"version":"1","name":"Bruno Shop","type":"collection"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("collection.bru"),
+        format!("vars:pre-request {{\n  base: {base}\n  token: from-bruno\n}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ping.bru"),
+        "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{base}}/ok\n}\n\nheaders {\n  X-Token: {{token}}\n}\n",
+    )
+    .unwrap();
+    let dir_arg = dir.path().to_string_lossy().into_owned();
+
+    let output = cli(&["run", &dir_arg]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).contains("GET Ping"), "{}", stdout(&output));
+
+    let output = cli(&["run", &dir_arg, "--var", "token=override"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let heads: Vec<String> = heads(&server)
+        .iter()
+        .map(|h| h.to_ascii_lowercase())
+        .collect();
+    assert!(heads[0].starts_with("get /ok "), "{heads:?}");
+    assert!(heads[0].contains("x-token: from-bruno"), "{heads:?}");
+    assert!(heads[1].contains("x-token: override"), "{heads:?}");
+
+    let empty = TempDir::new("cli-bruno-empty");
+    let output = cli(&["run", &empty.path().to_string_lossy()]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("Bruno"), "{}", stderr(&output));
+}

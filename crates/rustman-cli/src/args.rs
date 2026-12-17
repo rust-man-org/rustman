@@ -8,8 +8,8 @@ Usage: rustman-cli run <SOURCE> [OPTIONS]
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
 
-SOURCE is a collection file (Rustman or Postman), or the name or id of a
-collection saved in the app.
+SOURCE is a collection file (Rustman, Postman, OpenAPI, HTTPie, or Bruno),
+a Bruno project directory, or the name or id of a collection saved in the app.
 
 Options:
   --request <NAME>   Send only the requests with this name or id

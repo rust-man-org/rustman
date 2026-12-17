@@ -150,7 +150,7 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     container(
         column![
             text("No collections yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Collections group related requests. Save a request into one, or import from Postman or OpenAPI.")
+            text("Collections group related requests. Save a request into one, or import from Postman, Bruno or OpenAPI.")
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

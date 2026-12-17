@@ -17,8 +17,8 @@ use rustman_core::domain::request::{
 };
 use rustman_core::secrets::strip_collection_secrets;
 use rustman_formats::import::{
-    ExportOptions, FormatRegistry, httpie_export, import_collection, native_export,
-    native_export_all, native_import, postman, swagger,
+    BrunoFile, ExportOptions, FormatRegistry, bruno, httpie_export, import_bruno_files,
+    import_collection, native_export, native_export_all, native_import, postman, swagger,
 };
 use serde_json::{Map, Value, json};
 
@@ -493,7 +493,7 @@ const FIXTURES: &[&str] = &[
 fn import_everything(text: &str) {
     let registry = FormatRegistry::standard();
     let ranked = registry.ranked(text);
-    assert_eq!(ranked.len(), 4, "every importer is ranked");
+    assert_eq!(ranked.len(), 5, "every importer is ranked");
     let check = |what: &str, result: Result<(), String>| {
         if let Err(message) = result {
             assert!(
@@ -507,6 +507,7 @@ fn import_everything(text: &str) {
     check("openapi", swagger::import(text).map(drop));
     check("httpie export", httpie_export::import(text).map(drop));
     check("native", native_import(text).map(drop));
+    check("bruno", bruno::import(text).map(drop));
 }
 
 fn as_text(rng: &mut Rng, value: &Value) -> String {
@@ -1139,4 +1140,185 @@ fn a_shared_native_export_imports_as_the_collection_without_its_secrets() {
             native_export_all(&[expected], WITH_SECRETS)
         );
     }
+}
+
+// ── Bruno fuzz & scaling ─────────────────────────────────────────────────────
+
+fn bru_soup(rng: &mut Rng) -> String {
+    const PIECES: &[&str] = &[
+        "meta {\n  name: Test\n  type: http\n  seq: 1\n}\n",
+        "get {\n  url: {{base}}/a/:id?q=1\n  body: none\n  auth: inherit\n}\n",
+        "post {\n  url: https://x.io\n  body: json\n  auth: bearer\n}\n",
+        "auth:bearer {\n  token: {{tok}}\n}\n",
+        "headers {\n  Accept: */*\n  ~X-Off: 1\n}\n",
+        "params:query {\n  a: 1\n  ~b: 2\n}\n",
+        "body:json {\n  {\"a\": {\"b\": [1, 2]}}\n}\n",
+        "body:multipart-form {\n  f: @file(a/b.png) @contentType(image/png)\n  t: '''\n    hello\n  '''\n}\n",
+        "vars {\n  @number\n  x: 42\n  empty: \n}\n",
+        "vars:secret [\n  sec1\n  sec2\n]\n",
+        "tests {\n  expect(res.status).to.equal(200);\n}\n",
+        "}\n",
+        "]\n",
+        "'''\n",
+        "\r\n",
+        "\u{feff}",
+        "key: : :\n",
+    ];
+    (0..rng.range(1, 12)).map(|_| *rng.pick(PIECES)).collect()
+}
+
+fn bruno_json_item(rng: &mut Rng, depth: usize) -> Value {
+    if depth > 0 && rng.chance(30) {
+        return object(
+            vec![
+                ("type", w(json!("folder"), rng)),
+                ("name", text(rng)),
+                ("seq", number(rng)),
+                ("items", list(rng, 3, |rng| bruno_json_item(rng, depth - 1))),
+            ],
+            rng,
+        );
+    }
+    let req = object(
+        vec![
+            ("method", text(rng)),
+            ("url", text(rng)),
+            ("headers", key_values(rng)),
+            ("params", key_values(rng)),
+            ("auth", object(vec![("mode", text(rng))], rng)),
+            (
+                "body",
+                object(vec![("mode", text(rng)), ("json", text(rng))], rng),
+            ),
+        ],
+        rng,
+    );
+    object(
+        vec![
+            ("type", w(json!("http"), rng)),
+            ("name", text(rng)),
+            ("seq", number(rng)),
+            ("request", req),
+        ],
+        rng,
+    )
+}
+
+#[test]
+fn bru_soup_never_panics() {
+    fuzz(0x1_0020, cases(3000), bru_soup, import_everything);
+}
+
+#[test]
+fn bruno_json_shaped_values_never_panic() {
+    fuzz(
+        0x1_0021,
+        cases(1500),
+        |rng| {
+            let val = object(
+                vec![
+                    ("name", text(rng)),
+                    ("version", json!("1")),
+                    ("brunoConfig", object(vec![("name", text(rng))], rng)),
+                    ("items", list(rng, 4, |rng| bruno_json_item(rng, 3))),
+                    (
+                        "environments",
+                        list(rng, 2, |rng| object(vec![("name", text(rng))], rng)),
+                    ),
+                ],
+                rng,
+            );
+            as_text(rng, &val)
+        },
+        import_everything,
+    );
+}
+
+#[test]
+fn bruno_files_tree_never_panics() {
+    let mut rng = Rng::new(0x1_0022);
+    for _ in 0..cases(1000) {
+        let is_oc = rng.chance(50);
+        let mut files = Vec::new();
+        if is_oc {
+            files.push(BrunoFile {
+                relative_path: "opencollection.yml".to_owned(),
+                content: if rng.chance(80) {
+                    "opencollection: 1.0.0\ninfo:\n  name: FuzzOC\n".to_owned()
+                } else {
+                    yaml_soup(&mut rng)
+                },
+            });
+            for i in 0..rng.below(5) {
+                let path = format!("dir{}/req{i}.yml", rng.below(3));
+                files.push(BrunoFile {
+                    relative_path: path,
+                    content: yaml_soup(&mut rng),
+                });
+            }
+        } else {
+            files.push(BrunoFile {
+                relative_path: "bruno.json".to_owned(),
+                content: if rng.chance(80) {
+                    r#"{"version":"1","name":"FuzzClassic"}"#.to_owned()
+                } else {
+                    rng.text(40)
+                },
+            });
+            for i in 0..rng.below(5) {
+                let path = format!("dir{}/req{i}.bru", rng.below(3));
+                files.push(BrunoFile {
+                    relative_path: path,
+                    content: bru_soup(&mut rng),
+                });
+            }
+        }
+        let _ = import_bruno_files(&files);
+    }
+}
+
+#[test]
+fn bruno_deep_nesting_never_overflows() {
+    let depth = size(200, 1_000);
+    let deep_json = format!(
+        "{{\"name\":\"deep\",\"version\":\"1\",\"items\":{}{}}}",
+        "[{\"type\":\"folder\",\"name\":\"f\",\"items\":".repeat(depth),
+        "[]}]".repeat(depth)
+    );
+    let _ = bruno::import(&deep_json);
+
+    let deep_path = format!("{}/req.bru", vec!["a"; depth].join("/"));
+    let files = vec![
+        BrunoFile {
+            relative_path: "bruno.json".to_owned(),
+            content: r#"{"version":"1","name":"Deep"}"#.to_owned(),
+        },
+        BrunoFile {
+            relative_path: deep_path,
+            content: "meta {\n  name: R\n}\nget {\n  url: https://x.io\n}\n".to_owned(),
+        },
+    ];
+    assert!(import_bruno_files(&files).is_ok());
+}
+
+#[test]
+fn bruno_bru_parser_scales_linearly() {
+    let make_bru = |n: usize| {
+        let mut s = String::from(
+            "meta {\n  name: Big\n}\npost {\n  url: https://x.io\n  body: json\n}\nheaders {\n",
+        );
+        for i in 0..n {
+            s.push_str(&format!("  X-H-{i}: val-{i}\n"));
+        }
+        s.push_str("}\nbody:json {\n  {\n");
+        for i in 0..n {
+            s.push_str(&format!("    \"k{i}\": {i},\n"));
+        }
+        s.push_str("    \"end\": true\n  }\n}\n");
+        s
+    };
+    assert_linear("bruno .bru", 2_000, make_bru, None, |text| {
+        let outcome = bruno::import(text).expect("valid .bru imports");
+        assert_eq!(outcome.collections[0].requests.len(), 1);
+    });
 }
