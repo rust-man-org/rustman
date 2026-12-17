@@ -43,7 +43,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 22] = [
+pub static COMMANDS: [Command; 23] = [
     suggested(command("New Tab", Some("T"), icons::plus, || Message::Request(RequestMsg::NewTab))),
     command("Send Request", Some("Enter"), icons::send, || Message::Request(RequestMsg::Send)),
     command("Save Request", Some("S"), icons::check, || Message::Request(RequestMsg::SaveRequest)),
@@ -58,6 +58,9 @@ pub static COMMANDS: [Command; 22] = [
     })),
     command("Import Collection From File", None, icons::file_input, || {
         Message::Import(ImportMsg::ImportCollectionFile)
+    }),
+    command("Import Bruno Folder", None, icons::folder, || {
+        Message::Import(ImportMsg::ImportCollectionFolder)
     }),
     command("Export All Collections", None, icons::export, || Message::Import(ImportMsg::ExportAllCollections)),
     command("New Collection", None, icons::folder_plus, || Message::Sidebar(SidebarMsg::NewCollection)),

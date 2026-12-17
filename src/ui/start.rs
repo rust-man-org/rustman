@@ -59,9 +59,17 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::file_input(),
             "Import collection",
-            detail(t, "Postman, OpenAPI or a Rustman export"),
+            detail(t, "Postman, Bruno, OpenAPI or a Rustman export"),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
+        ),
+        action(
+            t,
+            icons::folder(),
+            "Import Bruno folder",
+            detail(t, "Open a Bruno project directory"),
+            None,
+            Message::Import(ImportMsg::ImportCollectionFolder),
         ),
         action(
             t,

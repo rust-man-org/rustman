@@ -25,6 +25,11 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_collection_file()
         }
 
+        ImportMsg::ImportCollectionFolder => {
+            state.import_dialog_open = false;
+            pick_bruno_folder()
+        }
+
         ImportMsg::OpenExportDialog(col_id) => {
             state.export_dialog_collection = Some(col_id);
             state.sidebar.export_include_secrets = false;
@@ -178,8 +183,8 @@ fn pick_collection_file() -> Task<Message> {
     Task::perform(
         async {
             let file = rfd::AsyncFileDialog::new()
-                .add_filter("JSON | YAML", &["json", "yml", "yaml"])
-                .set_title("Import a collection (Postman, OpenAPI, HTTPie or Rustman)")
+                .add_filter("JSON | YAML | Bruno", &["json", "yml", "yaml", "bru"])
+                .set_title("Import a collection (Postman, Bruno, OpenAPI, HTTPie or Rustman)")
                 .pick_file()
                 .await?;
             let limit = crate::consts::IMPORT_FILE_LIMIT;
@@ -187,6 +192,27 @@ fn pick_collection_file() -> Task<Message> {
                 Ok(bytes) => crate::services::import::import_collection(&String::from_utf8_lossy(&bytes)),
                 Err(e) => Err(e.describe(&file.file_name(), limit)),
             })
+        },
+        |outcome| match outcome {
+            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+fn pick_bruno_folder() -> Task<Message> {
+    Task::perform(
+        async {
+            let folder = rfd::AsyncFileDialog::new()
+                .set_title("Import Bruno project folder")
+                .pick_folder()
+                .await?;
+            let path = folder.path().to_path_buf();
+            let outcome = tokio::task::spawn_blocking(move || crate::services::import::import_bruno_dir(&path))
+                .await
+                .unwrap_or_else(|e| Err(format!("Bruno import task failed: {e}")));
+            Some(outcome)
         },
         |outcome| match outcome {
             Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
@@ -350,6 +376,45 @@ mod tests {
         write_atomically(&path, b"new").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert!(!dir.path().join("out.json.tmp").exists());
+    }
+
+    #[test]
+    fn importing_a_bruno_project_dir_adds_collection_and_environment() {
+        let proj = TempDir::new("bruno-gui-proj");
+        std::fs::write(
+            proj.path().join("bruno.json"),
+            r#"{"version":"1","name":"Acme Bruno","type":"collection"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            proj.path().join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{base}}/ping\n}\n",
+        )
+        .unwrap();
+        let envs = proj.path().join("environments");
+        std::fs::create_dir(&envs).unwrap();
+        std::fs::write(envs.join("Local.bru"), "vars {\n  base: http://localhost:8080\n}\n").unwrap();
+
+        let outcome = crate::services::import::import_bruno_dir(proj.path()).expect("valid Bruno dir");
+        let dir = TempDir::new("bruno-gui-state");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
+        );
+        assert_eq!(state.collections.len(), 1);
+        assert_eq!(state.collections[0].name, "Acme Bruno");
+        assert_eq!(state.environments.len(), 1);
+        assert_eq!(state.environments[0].name, "Local");
+        assert_eq!(
+            state.environments[0].variables.get("base").map(String::as_str),
+            Some("http://localhost:8080")
+        );
+        assert!(
+            state.status_message.as_deref().is_some_and(|m| m.contains("Imported 1 request")),
+            "{:?}",
+            state.status_message
+        );
     }
 
     #[test]
