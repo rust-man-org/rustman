@@ -4820,7 +4820,7 @@ dependencies = [
 
 [[package]]
 name = "rustman"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.0",
  "calamine",
@@ -4832,6 +4832,7 @@ dependencies = [
  "iced_core",
  "iced_runtime",
  "image",
+ "log",
  "open",
  "reqwest",
  "rfd",
@@ -4856,9 +4857,10 @@ dependencies = [
 
 [[package]]
 name = "rustman-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "dirs",
+ "log",
  "rustman-core",
  "rustman-formats",
  "rustman-http",
@@ -4872,7 +4874,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.0",
  "hmac",
@@ -4895,9 +4897,10 @@ dependencies = [
 
 [[package]]
 name = "rustman-formats"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.0",
+ "log",
  "rustman-core",
  "rustman-testkit",
  "serde",
@@ -4908,9 +4911,10 @@ dependencies = [
 
 [[package]]
 name = "rustman-git"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "git2",
+ "log",
  "rustman-core",
  "rustman-testkit",
  "serde",
@@ -4920,12 +4924,13 @@ dependencies = [
 
 [[package]]
 name = "rustman-http"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-compression",
  "base64 0.23.0",
  "futures-util",
  "http",
+ "log",
  "reqwest",
  "rustls",
  "rustman-core",
@@ -4937,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-script"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rustman-core",
  "rustman-engine",
@@ -4945,8 +4950,9 @@ dependencies = [
 
 [[package]]
 name = "rustman-store"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
+ "log",
  "rusqlite",
  "rustman-core",
  "rustman-testkit",
@@ -4958,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-testkit"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rustman-core",
  "serde",
@@ -4968,9 +4974,10 @@ dependencies = [
 
 [[package]]
 name = "rustman-update"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "flate2",
+ "log",
  "reqwest",
  "self-replace",
  "serde",

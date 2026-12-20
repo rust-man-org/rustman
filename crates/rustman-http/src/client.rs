@@ -101,7 +101,7 @@ fn first_env(names: &[&str]) -> Option<String> {
 /// set up, as with a broken system certificate store.
 pub fn build_client_with(options: TlsOptions) -> Result<Client, String> {
     try_build_client(options).or_else(|err| {
-        eprintln!("HTTP client: {err}; falling back to default TLS settings");
+        log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
         try_build_client(TlsOptions::default())
     })
 }

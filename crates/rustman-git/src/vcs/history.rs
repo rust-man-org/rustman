@@ -138,7 +138,7 @@ pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<
 /// when the log can't be read.
 pub fn full_log(data_dir: &Path, limit: usize) -> Vec<CommitInfo> {
     log(data_dir, limit).unwrap_or_else(|e| {
-        eprintln!("rustman: could not read the git log: {e}");
+        log::warn!("could not read the git log: {e}");
         Vec::new()
     })
 }

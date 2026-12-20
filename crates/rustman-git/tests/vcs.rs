@@ -477,6 +477,28 @@ fn credential_rows_keep_local_values_while_other_row_edits_come_from_git() {
 }
 
 #[test]
+fn a_url_password_stays_local_unless_git_changed_the_url() {
+    let mut local = second_collection();
+    "https://me:s3cret@x.io/a".clone_into(&mut local.requests[0].url);
+    let mut pulled = without_secrets(&local);
+    assert_eq!(
+        pulled.requests[0].url, "https://me@x.io/a",
+        "git never sees it"
+    );
+
+    keep_local_secrets(&mut pulled, &local.requests);
+    assert_eq!(pulled.requests[0].url, "https://me:s3cret@x.io/a");
+
+    let mut moved = without_secrets(&local);
+    "https://me@y.io/b".clone_into(&mut moved.requests[0].url);
+    keep_local_secrets(&mut moved, &local.requests);
+    assert_eq!(
+        moved.requests[0].url, "https://me@y.io/b",
+        "a teammate's edit"
+    );
+}
+
+#[test]
 fn a_changed_variable_reference_follows_git() {
     let mut incoming = second_collection();
     incoming.requests[0].bearer_token = "{{staging_token}}".into();

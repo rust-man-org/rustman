@@ -632,7 +632,11 @@ fn round_trip_request(rng: &mut Rng) -> ResolvedRequest<'static> {
     let auth = match rng.below(5) {
         0 => Auth::Bearer { token: token(rng) },
         1 => Auth::Basic {
-            user: token(rng),
+            user: if rng.chance(20) {
+                String::new()
+            } else {
+                token(rng)
+            },
             pass: field_text(rng, false),
         },
         2 => Auth::ApiKey {
@@ -673,14 +677,16 @@ fn body_text<'a>(body: &'a ResolvedBody<'_>) -> Option<&'a str> {
     }
 }
 
-/// The headers `parse` should recover: explicit ones in order, auth that
-/// went out as an option, and the form Content-Type curl itself adds.
+/// The headers `parse` should recover: explicit ones in order, but for any
+/// the auth's header replaces when sent, then auth that went out as an
+/// option, and the form Content-Type curl itself adds.
 fn expected_headers(req: &ResolvedRequest<'_>) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut basic = None;
-    match &req.auth {
+    let auth_name = match &req.auth {
         Auth::Bearer { token } if !token.is_empty() => {
             headers.push(("Authorization".into(), format!("Bearer {token}")));
+            Some("Authorization")
         }
         Auth::ApiKey {
             name,
@@ -688,21 +694,24 @@ fn expected_headers(req: &ResolvedRequest<'_>) -> Vec<(String, String)> {
             location: ApiKeyLocation::Header,
         } if !name.is_empty() && !value.is_empty() => {
             headers.push((name.clone(), value.clone()));
+            Some(name.as_str())
         }
-        Auth::Basic { user, pass } if !user.is_empty() => basic = Some(format!("{user}:{pass}")),
-        _ => {}
-    }
+        Auth::Basic { user, pass } if !user.is_empty() || !pass.is_empty() => {
+            basic = Some(format!("{user}:{pass}"));
+            Some("Authorization")
+        }
+        _ => None,
+    };
     headers.extend(
         req.headers
             .iter()
+            .filter(|(k, _)| !auth_name.is_some_and(|auth| auth.eq_ignore_ascii_case(k)))
             .map(|(k, v)| (k.to_owned(), v.to_owned())),
     );
     let has = |headers: &[(String, String)], name: &str| {
         headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
     };
-    if let Some(credentials) = basic
-        && !has(&headers, "authorization")
-    {
+    if let Some(credentials) = basic {
         let encoded = base64::engine::general_purpose::STANDARD.encode(credentials);
         headers.push(("Authorization".into(), format!("Basic {encoded}")));
     }

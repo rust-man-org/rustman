@@ -57,7 +57,7 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
             }
             card(t, "Initialize a Git repository here?", body, actions)
         }
-        Some(GitPrompt::Switch { branch, changes }) => {
+        Some(GitPrompt::Switch { branch, changes, .. }) => {
             let names: Vec<String> = changes
                 .iter()
                 .take(CHANGES_NAMED)
@@ -254,6 +254,8 @@ mod tests {
         });
         let _ = prompt(&state, t);
         state.git.prompt = Some(GitPrompt::Switch {
+            repo: "local".into(),
+            generation: 0,
             branch: "feature".into(),
             changes: vec!["col-1.json".into()],
         });

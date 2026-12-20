@@ -29,7 +29,7 @@ fn lookup(repo: Option<&Path>) -> Option<GitIdentity> {
         // most include conditions, but not all of them.
         Err(GitError::Spawn(_)) => from_files(repo, key),
         Err(e) => {
-            eprintln!("rustman: reading git's {key} failed: {e}");
+            log::warn!("reading git's {key} failed: {e}");
             None
         }
     };

@@ -17,7 +17,8 @@ use rustman_core::secrets::{is_secret_value, strip_secrets};
 /// a commit made before secrets were stripped, fills only a blank local
 /// field; a changed `{{variable}}` reference follows git. Header and cookie rows are
 /// matched by id and merged only where stripping would have blanked them,
-/// so other edits to them still come from git.
+/// so other edits to them still come from git. The local URL, password and
+/// all, is kept while git holds it as stripping leaves it.
 pub fn keep_local_secrets(incoming: &mut ImportedCollection, local: &[SavedRequest]) {
     let local: HashMap<&str, &SavedRequest> = local.iter().map(|r| (r.id.as_str(), r)).collect();
     for_each_request(incoming, |theirs| {
@@ -37,6 +38,9 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.cookie_string, &mine.cookie_string);
     keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
     keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
+    if theirs.url == stripped.url {
+        mine.url.clone_into(&mut theirs.url);
+    }
 }
 
 /// The local value wins, unless both are `{{variable}}` references: then

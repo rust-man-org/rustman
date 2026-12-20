@@ -150,7 +150,7 @@ fn api_client(current: &str) -> Result<Client, UpdateError> {
             Ok(value) => {
                 headers.insert(AUTHORIZATION, value);
             }
-            Err(_) => eprintln!("rustman: ignoring a {TOKEN_VAR} that isn't a valid header"),
+            Err(_) => log::warn!("ignoring a {TOKEN_VAR} that isn't a valid header"),
         }
     }
     Ok(Client::builder()
@@ -317,6 +317,41 @@ mod tests {
         ] {
             let picked = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz").unwrap();
             assert_eq!(picked.name, "Rustman-macos-universal.tar.gz");
+        }
+    }
+
+    #[test]
+    fn never_picks_a_cli_archive() {
+        let assets = [
+            "rustman-cli-x86_64-linux.tar.gz",
+            "rustman-cli-aarch64-linux.tar.gz",
+            "rustman-cli-universal-macos.tar.gz",
+            "rustman-cli-x86_64-windows.zip",
+            "rustman-cli-aarch64-windows.zip",
+            "rustman-linux-x86_64.tar.gz",
+            "rustman-linux-aarch64.tar.gz",
+            "Rustman-macos-universal.tar.gz",
+            "rustman-windows-x86_64.zip",
+            "rustman-windows-aarch64.zip",
+        ]
+        .map(asset);
+        for (target, extension, app) in [
+            ("linux-x86_64", ".tar.gz", "rustman-linux-x86_64.tar.gz"),
+            ("linux-aarch64", ".tar.gz", "rustman-linux-aarch64.tar.gz"),
+            (
+                "macos-universal",
+                ".tar.gz",
+                "Rustman-macos-universal.tar.gz",
+            ),
+            ("windows-x86_64", ".zip", "rustman-windows-x86_64.zip"),
+            ("windows-aarch64", ".zip", "rustman-windows-aarch64.zip"),
+        ] {
+            assert_eq!(
+                pick_asset(&assets, "1.2.3", target, extension)
+                    .unwrap()
+                    .name,
+                app
+            );
         }
     }
 

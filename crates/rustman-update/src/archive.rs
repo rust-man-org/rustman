@@ -21,7 +21,7 @@ pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> 
     self_replace::self_replace(&tmp)?;
     // The update is in place; a leftover temp file is no reason to fail it.
     if let Err(e) = std::fs::remove_file(&tmp) {
-        eprintln!("rustman: could not remove {}: {e}", tmp.display());
+        log::warn!("could not remove {}: {e}", tmp.display());
     }
     Ok(())
 }

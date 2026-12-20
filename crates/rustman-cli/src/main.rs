@@ -20,7 +20,10 @@ use crate::args::{Command, RunOptions, USAGE};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
-    match args::parse(std::env::args().skip(1)) {
+    if log::set_logger(&StderrLog).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+    match args::utf8(std::env::args_os().skip(1)).and_then(args::parse) {
         Ok(Command::Run(options)) => match run(&options) {
             Ok(0) => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
@@ -42,6 +45,24 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The library crates' warnings, such as a saved request that couldn't be
+/// read, on stderr.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Warn && metadata.target().starts_with("rustman")
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!("rustman-cli: {}", record.args());
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 /// The scripting engine, or nothing with `--no-scripts`.
@@ -107,8 +128,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     for saved in requests {
         let request = Request::from(saved.clone());
         let run = runtime.block_on(runner.run(&host, &loaded.global, request, Some(&mut env)));
-        let url = run.request.resolve(Some(&env)).full_url();
-        let outcome = Outcome::new(&saved.name, url, run);
+        let outcome = Outcome::new(&saved.name, run);
         if !options.json {
             report::line(&mut out, &outcome).map_err(output_error)?;
         }

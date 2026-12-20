@@ -55,6 +55,7 @@ const ACTIONS: Actions<Message> = Actions {
     value: |i, s| Message::Request(RequestMsg::HeaderValueChanged(i, s)),
     remove: |i| Message::Request(RequestMsg::HeaderRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::HeaderAppended(field, s)),
+    paste: Message::pasted,
 };
 
 pub fn view<'a>(tab: &'a RequestTabState, open_menu: Option<MenuId>, t: &'a Tokens) -> Element<'a, Message> {

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::worker::{self, Tree};
 use super::*;
-use crate::message::{RepoAddPayload, RepoHealth, SyncPayload};
+use crate::message::{RepoAddPayload, RepoHealth, SidebarMsg, SyncPayload};
 use crate::services::vcs::{FileProblem, LoadedCollections, UnreadableFile};
 use crate::test_support::{COLLECTION_ID, TempDir, sample_collection, second_collection};
 
@@ -17,6 +17,11 @@ fn app(label: &str) -> (AppState, TempDir) {
 /// Runs whatever job the handler started, inline, and applies its result.
 fn settle(state: &mut AppState, msg: GitMsg) {
     let _ = handle(state, msg);
+}
+
+/// What the user does elsewhere in the app.
+fn send(state: &mut AppState, msg: Message) {
+    let _ = crate::app::update::update(state, msg);
 }
 
 fn repo_at(path: &Path, id: &str) -> GitRepo {
@@ -50,9 +55,11 @@ fn names(state: &AppState) -> Vec<String> {
     out
 }
 
-fn synced(repo: &str, loaded: LoadedCollections) -> GitMsg {
+/// The result of a pull on `repo` that started now and brought in `loaded`.
+fn synced(state: &AppState, repo: &str, loaded: LoadedCollections) -> GitMsg {
     GitMsg::Synced(Box::new(SyncPayload {
         repo_id: repo.into(),
+        base: saved_collections(state, repo),
         loaded,
         label: "Pull: done".into(),
         global_script: None,
@@ -211,6 +218,27 @@ fn the_same_folder_or_remote_is_not_added_twice() {
     );
 }
 
+#[test]
+fn an_added_repository_that_isnt_saved_says_so() {
+    let (mut state, dir) = app("git-registry-unwritable");
+    std::fs::create_dir(state.data_dir.join("git_repos.json")).unwrap();
+    settle(
+        &mut state,
+        GitMsg::RepoAdded(Box::new(RepoAddPayload {
+            name: "api".into(),
+            path: dir.path().join("api"),
+            remote_url: None,
+            loaded: LoadedCollections::default(),
+            global_script: None,
+        })),
+    );
+    let status = state.status_message.clone().unwrap();
+    assert!(
+        status.starts_with("Added api") && status.contains("lost on restart"),
+        "{status}"
+    );
+}
+
 // ── Syncing (bug 5 and secrets) ───────────────────────────────────────────────
 
 #[test]
@@ -225,7 +253,8 @@ fn an_unreadable_file_keeps_its_collection_while_a_deleted_one_goes() {
         }],
     };
 
-    settle(&mut state, synced(repos::LOCAL_ID, loaded));
+    let pull = synced(&state, repos::LOCAL_ID, loaded);
+    settle(&mut state, pull);
 
     assert_eq!(
         names(&state),
@@ -241,6 +270,22 @@ fn an_unreadable_file_keeps_its_collection_while_a_deleted_one_goes() {
 }
 
 #[test]
+fn a_collection_git_cant_hold_survives_a_pull() {
+    let (mut state, _dir) = app("git-untracked-id");
+    let mut odd = second_collection();
+    odd.collection.id = "team.auth".into();
+    for r in &mut odd.requests {
+        r.collection_id = "team.auth".into();
+    }
+    with_collections(&mut state, vec![odd]);
+
+    let pull = synced(&state, repos::LOCAL_ID, LoadedCollections::default());
+    settle(&mut state, pull);
+
+    assert_eq!(names(&state), ["Auth service"]);
+}
+
+#[test]
 fn pulled_files_without_secrets_keep_the_local_ones() {
     let (mut state, _dir) = app("git-secrets-pull");
     with_collections(&mut state, vec![sample_collection()]);
@@ -249,7 +294,8 @@ fn pulled_files_without_secrets_keep_the_local_ones() {
     vcs::write_working_tree(repo.path(), &[sample_collection()], "", "").unwrap();
     let loaded = vcs::load_collections_from(repo.path()).unwrap();
 
-    settle(&mut state, synced(repos::LOCAL_ID, loaded));
+    let pull = synced(&state, repos::LOCAL_ID, loaded);
+    settle(&mut state, pull);
 
     let full = state.requests[COLLECTION_ID]
         .iter()
@@ -307,13 +353,18 @@ fn a_saved_but_uncommitted_edit_blocks_a_switch_until_discarded() {
     let mut edited = second_collection();
     edited.collection.name = "Saved, never written to git".into();
 
+    let (mut state, _app_dir) = app("git-switch-prompt");
     let blocked = worker::switch(
-        "r".into(),
-        &tree(path, vec![edited]),
+        repos::LOCAL_ID.into(),
+        state.git.generation,
+        tree(path, vec![edited]),
         "feature".into(),
         false,
     );
-    let GitMsg::SwitchBlocked { branch, changes } = blocked else {
+    let GitMsg::SwitchBlocked {
+        branch, changes, ..
+    } = &blocked
+    else {
         panic!("the switch must be refused, got {blocked:?}");
     };
     assert_eq!(
@@ -321,12 +372,40 @@ fn a_saved_but_uncommitted_edit_blocks_a_switch_until_discarded() {
         ("feature", ["col-auth.json".to_owned()].as_slice())
     );
 
-    let (mut state, _app_dir) = app("git-switch-prompt");
-    settle(&mut state, GitMsg::SwitchBlocked { branch, changes });
+    settle(&mut state, blocked);
     assert!(matches!(state.git.prompt, Some(GitPrompt::Switch { .. })));
     settle(&mut state, GitMsg::DiscardAndSwitch("feature".into()));
     assert!(state.git.prompt.is_none());
     assert!(state.git.jobs.is_busy(), "the discarding switch is queued");
+}
+
+#[test]
+fn a_blocked_switch_in_another_repository_neither_asks_nor_discards() {
+    let (mut state, dir) = app("git-switch-stale");
+    state.git_repos.push(repo_at(&dir.path().join("b"), "b"));
+    let generation = state.git.generation;
+    settle(&mut state, GitMsg::SelectRepo("b".into()));
+
+    settle(
+        &mut state,
+        GitMsg::SwitchBlocked {
+            repo: repos::LOCAL_ID.into(),
+            generation,
+            branch: "main".into(),
+            changes: vec!["col-auth.json".into()],
+        },
+    );
+    assert!(state.git.prompt.is_none(), "b never asked");
+
+    state.git.prompt = Some(GitPrompt::Switch {
+        repo: repos::LOCAL_ID.into(),
+        generation,
+        branch: "main".into(),
+        changes: Vec::new(),
+    });
+    settle(&mut state, GitMsg::DiscardAndSwitch("main".into()));
+    state.git.jobs.finished();
+    assert_eq!(state.git.jobs.start_next(), None, "nothing discarded in b");
 }
 
 // ── Stale results (bug 7) ─────────────────────────────────────────────────────
@@ -383,7 +462,7 @@ fn pulled_rename(state: &mut AppState) -> (String, GitMsg) {
         collections: vec![pulled],
         unreadable: Vec::new(),
     };
-    (tab, synced(repos::LOCAL_ID, loaded))
+    (tab, synced(state, repos::LOCAL_ID, loaded))
 }
 
 #[test]
@@ -504,6 +583,23 @@ fn removed_collections_leave_the_workspace() {
     assert!(names(&state).is_empty());
 }
 
+#[test]
+fn deleting_a_repositorys_collection_leaves_its_jobs_working() {
+    let (mut state, dir) = app("git-delete-owned");
+    with_team_repo(&mut state, dir.path());
+    let delete = crate::state::sidebar::DeleteTarget::Collection("col-auth".into());
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteAsked(delete)));
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteConfirmed));
+    assert!(state.collections.is_empty());
+
+    let ids = owned_collection_ids(&state, "team");
+    let store = state.store.as_ref().unwrap();
+    let read = store.now(move |s| Ok(jobs::read_collections(s.connection(), &ids)));
+    assert!(read.is_ok(), "{:?}", read.err());
+    let saved = repos::load(&state.data_dir);
+    assert!(saved.iter().all(|r| r.collection_ids.is_empty()), "{saved:?}");
+}
+
 // ── Commit identity (bug 12) ──────────────────────────────────────────────────
 
 fn identity(name: &str, email: &str) -> vcs::GitIdentity {
@@ -594,4 +690,185 @@ fn a_loaded_view_brings_the_repositorys_identity_without_touching_settings() {
         state.git.repo_identity,
         Some(identity("Work Ada", "ada@work.invalid"))
     );
+}
+
+// ── Work saved while a job runs ───────────────────────────────────────────────
+
+fn unchanged_upstream() -> LoadedCollections {
+    LoadedCollections {
+        collections: vec![second_collection()],
+        unreadable: Vec::new(),
+    }
+}
+
+#[test]
+fn a_request_saved_during_a_pull_keeps_its_saved_version() {
+    let (mut state, _dir) = app("git-save-during-pull");
+    with_collections(&mut state, vec![second_collection()]);
+    let request = state.requests["col-auth"][0].clone();
+    state.tabs.open_request(&request);
+    let pull = synced(&state, repos::LOCAL_ID, unchanged_upstream());
+
+    let tab = state.tabs.active_tab_mut();
+    tab.set_url("https://saved.during.pull".into());
+    tab.modified = true;
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::SaveRequest),
+    );
+    assert!(!state.tabs.active_tab().modified);
+    settle(&mut state, pull);
+
+    assert_eq!(
+        state.requests["col-auth"][0].url,
+        "https://saved.during.pull"
+    );
+    assert_eq!(state.tabs.active_tab().url, "https://saved.during.pull");
+    let in_db = crate::services::storage::get_requests(&state.db(), "col-auth").unwrap();
+    assert_eq!(in_db[0].url, "https://saved.during.pull");
+    let status = state.status_message.clone().unwrap();
+    assert!(status.contains("Auth service changed while git ran"), "{status}");
+}
+
+#[test]
+fn a_collection_deleted_during_a_pull_stays_deleted() {
+    let (mut state, _dir) = app("git-delete-during-pull");
+    with_collections(&mut state, vec![second_collection()]);
+    let pull = synced(&state, repos::LOCAL_ID, unchanged_upstream());
+
+    let delete = crate::state::sidebar::DeleteTarget::Collection("col-auth".into());
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteAsked(delete)));
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteConfirmed));
+    settle(&mut state, pull);
+
+    assert!(names(&state).is_empty());
+}
+
+#[test]
+fn a_collection_created_during_a_restore_survives_it() {
+    let (mut state, _dir) = app("git-new-during-restore");
+    with_collections(&mut state, vec![second_collection()]);
+    let local = state.git_repos[0].path.clone();
+    vcs::init(&local).unwrap();
+    vcs::write_working_tree(&local, &[second_collection()], "", "").unwrap();
+    vcs::commit(&local, &identity("T", "t@example.invalid"), "first").unwrap();
+    let commit = vcs::full_log(&local, 1)[0].id.clone();
+    let saved = tree(&local, saved_collections(&state, repos::LOCAL_ID));
+    let restored = worker::restore(repos::LOCAL_ID.into(), saved, &commit);
+
+    send(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
+    assert_eq!(state.collections.len(), 2);
+    settle(&mut state, restored);
+
+    assert_eq!(state.collections.len(), 2, "{:?}", names(&state));
+}
+
+#[test]
+fn closing_the_window_mid_pull_waits_for_the_pull_to_land() {
+    let (mut state, _dir) = app("git-close-mid-pull");
+    with_collections(&mut state, vec![second_collection()]);
+    let _ = jobs::enqueue(
+        &mut state,
+        GitJob::Pull {
+            repo: repos::LOCAL_ID.into(),
+        },
+    );
+    let window = iced::window::Id::unique();
+    send(
+        &mut state,
+        Message::App(crate::message::AppMsg::WindowCloseRequested(window)),
+    );
+    assert_eq!(state.git.close_when_idle, Some(window));
+
+    let mut pulled = second_collection();
+    pulled.collection.name = "Pulled".into();
+    let pull = synced(
+        &state,
+        repos::LOCAL_ID,
+        LoadedCollections {
+            collections: vec![pulled],
+            unreadable: Vec::new(),
+        },
+    );
+    settle(&mut state, GitMsg::JobFinished(Box::new(pull)));
+    assert_eq!(names(&state), ["Pulled"]);
+    assert!(
+        state.git.close_when_idle.is_some(),
+        "the refresh after it runs first"
+    );
+
+    let refreshed = GitMsg::Error("refreshed".into());
+    settle(&mut state, GitMsg::JobFinished(Box::new(refreshed)));
+    assert!(!state.git.jobs.is_busy());
+    assert_eq!(state.git.close_when_idle, None, "the close goes ahead");
+}
+
+// ── Folders moved between collections ─────────────────────────────────────────
+
+/// `sample_collection()`'s Catalog folder, moved upstream into
+/// `second_collection()`, listed in `order`.
+fn moved_folder(order: [usize; 2]) -> LoadedCollections {
+    fn rehome(group: &mut crate::domain::group::ImportedGroup, collection: &str) {
+        for r in &mut group.requests {
+            r.collection_id = collection.into();
+        }
+        for child in &mut group.groups {
+            rehome(child, collection);
+        }
+    }
+    let mut storefront = sample_collection();
+    let mut catalog = storefront.groups.remove(0);
+    catalog.parent_id = "col-auth".into();
+    rehome(&mut catalog, "col-auth");
+    let mut auth = second_collection();
+    auth.groups.push(catalog);
+    let both = [storefront, auth];
+    LoadedCollections {
+        collections: order.map(|i| both[i].clone()).to_vec(),
+        unreadable: Vec::new(),
+    }
+}
+
+#[test]
+fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
+    for order in [[0, 1], [1, 0]] {
+        let (mut state, dir) = app("git-moved-folder");
+        with_collections(&mut state, vec![sample_collection(), second_collection()]);
+
+        let pull = synced(&state, repos::LOCAL_ID, moved_folder(order));
+        settle(&mut state, pull);
+
+        let failed = state.store.as_ref().unwrap().failed_so_far();
+        assert!(failed.is_empty(), "{order:?}: {failed:?}");
+        for (id, parent) in [("grp-catalog", "col-auth"), ("grp-products", "grp-catalog")] {
+            let found: Vec<_> = state.groups.iter().filter(|g| g.id == id).collect();
+            assert!(
+                found.len() == 1 && found[0].parent_id == parent,
+                "{order:?}: {found:?}"
+            );
+        }
+        let moved = ["req-post", "req-full", "req-patch"];
+        let holds_moved = |requests: &[crate::domain::collection::SavedRequest]| {
+            moved
+                .iter()
+                .all(|id| requests.iter().any(|r| r.id == *id))
+        };
+        assert!(holds_moved(&state.requests["col-auth"]), "{order:?}");
+        assert!(
+            !state.requests[COLLECTION_ID]
+                .iter()
+                .any(|r| moved.contains(&r.id.as_str())),
+            "{order:?}"
+        );
+        drop(state);
+
+        let back = crate::app::boot::load(dir.path().join("data"));
+        assert!(
+            back.groups
+                .iter()
+                .any(|g| g.id == "grp-catalog" && g.parent_id == "col-auth"),
+            "{order:?}"
+        );
+        assert!(holds_moved(&back.requests["col-auth"]), "{order:?}");
+    }
 }

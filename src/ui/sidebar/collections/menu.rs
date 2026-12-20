@@ -1,6 +1,6 @@
 use iced::Element;
 
-use crate::message::{FolderDialogMsg, ImportMsg, Message, RequestMsg, SidebarMsg};
+use crate::message::{FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg};
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
@@ -35,6 +35,9 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 RenameTarget::Group { id: id.clone() }
             };
             entries.push(rename(target));
+            if let RowKind::Collection { refreshable: true, .. } = row.kind {
+                entries.push(refresh(id.clone()));
+            }
             if parent_is_collection {
                 entries.push(
                     Item::new("Export…", Message::Import(ImportMsg::OpenExportDialog(id.clone())))
@@ -126,6 +129,18 @@ fn new_folder(parent_id: String, parent_is_collection: bool) -> Entry<'static, M
     )
     .icon(icons::folder())
     .into()
+}
+
+/// Fetches the collection's source again; for collections imported from a
+/// URL.
+pub fn refresh_message(collection_id: String) -> Message {
+    Message::Import(ImportMsg::Refresh(RefreshMsg::Asked(collection_id)))
+}
+
+fn refresh(collection_id: String) -> Entry<'static, Message> {
+    Item::new("Refresh from source", refresh_message(collection_id))
+        .icon(icons::refresh())
+        .into()
 }
 
 fn rename(target: RenameTarget) -> Entry<'static, Message> {

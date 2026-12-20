@@ -259,6 +259,24 @@ async fn multipart_carries_text_and_file_parts() {
 }
 
 #[tokio::test]
+async fn a_multipart_content_type_row_gives_way_to_the_form_s_own() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/upload"), BodyType::FormData);
+    req.headers = vec![
+        param("content-type", "Multipart/Form-Data"),
+        param("X-Tag", "kept"),
+    ];
+    req.form_data_fields = vec![file("avatar", "avatar.png", b"png", "image/png")];
+
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    let types = wire.header("content-type");
+    assert_eq!(types.len(), 1, "{}", wire.head);
+    assert!(types[0].starts_with("multipart/form-data; boundary="));
+    assert_eq!(wire.header("x-tag"), ["kept"]);
+}
+
+#[tokio::test]
 async fn file_parts_keep_their_mime_type() {
     const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     let (url, server) = serve_once(ok());
@@ -318,7 +336,31 @@ async fn a_bare_flag_is_sent_without_an_equals_sign() {
     req.api_key_location = ApiKeyLocation::Query;
 
     send_to_test_server(&req).await;
-    assert_eq!(server.join().unwrap().target(), "/a?debug&=v&q=a+b&key=k+1");
+    assert_eq!(
+        server.join().unwrap().target(),
+        "/a?debug&=v&q=a%20b&key=k%201"
+    );
+}
+
+#[tokio::test]
+async fn params_are_sent_as_the_url_bar_writes_them() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/search"), BodyType::None);
+    req.method = HttpMethod::Get;
+    req.params = vec![
+        param("q", "a b+c"),
+        param("tag", "x&y=z#1"),
+        param("note", "tab\there\n"),
+    ];
+    let shown = req.resolve(None).full_url();
+
+    send_to_test_server(&req).await;
+    let target = server.join().unwrap().target().to_owned();
+    assert_eq!(
+        target,
+        "/search?q=a%20b%2Bc&tag=x%26y%3Dz%231&note=tab%09here%0A"
+    );
+    assert!(shown.ends_with(&target), "{shown} vs {target}");
 }
 
 #[tokio::test]

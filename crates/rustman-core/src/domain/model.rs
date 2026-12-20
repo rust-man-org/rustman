@@ -6,11 +6,13 @@
 //! sent. On disk a [`Request`] is written as a [`SavedRequest`], byte for
 //! byte.
 
+use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 
 use super::collection::SavedRequest;
 use super::ids::{CollectionId, GroupId, RequestId};
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use crate::jwt::make_jwt;
 
 /// The only JWT algorithm Rustman signs with.
 const JWT_ALGO: &str = "HS256";
@@ -211,6 +213,35 @@ impl<S> Auth<S> {
                 subject: f(subject),
             },
         }
+    }
+}
+
+impl Auth<String> {
+    /// The header this auth sends, as `(name, value)`. Auth whose fields are
+    /// empty sends none, rather than an empty `Bearer `; Basic auth with only
+    /// a password (`curl -u :token`) still sends one. A query API key goes in
+    /// the URL instead.
+    pub fn header(&self) -> Option<(&str, String)> {
+        Some(match self {
+            Self::Bearer { token } if !token.is_empty() => {
+                ("Authorization", format!("Bearer {token}"))
+            }
+            Self::Basic { user, pass } if !user.is_empty() || !pass.is_empty() => {
+                let encoded = general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+                ("Authorization", format!("Basic {encoded}"))
+            }
+            Self::ApiKey {
+                name,
+                value,
+                location: ApiKeyLocation::Header,
+            } if !name.is_empty() && !value.is_empty() => (name.as_str(), value.clone()),
+            Self::Cookie { cookies } if !cookies.is_empty() => ("Cookie", cookies.clone()),
+            Self::Jwt { secret, subject } if !secret.is_empty() => (
+                "Authorization",
+                format!("Bearer {}", make_jwt(subject, secret)),
+            ),
+            _ => return None,
+        })
     }
 }
 
@@ -588,6 +619,27 @@ mod tests {
             auth.active = kind;
             assert_eq!(auth.effective(), expected, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn basic_auth_with_only_a_password_sends_its_header() {
+        let basic = |user: &str, pass: &str| {
+            Auth::Basic {
+                user: user.to_owned(),
+                pass: pass.to_owned(),
+            }
+            .header()
+            .map(|(name, value)| (name.to_owned(), value))
+        };
+        assert_eq!(
+            basic("", "PAT"),
+            Some(("Authorization".to_owned(), "Basic OlBBVA==".to_owned()))
+        );
+        assert_eq!(
+            basic("bob", ""),
+            Some(("Authorization".to_owned(), "Basic Ym9iOg==".to_owned()))
+        );
+        assert_eq!(basic("", ""), None);
     }
 
     #[test]

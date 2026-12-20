@@ -69,7 +69,6 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 fn preview_actions<'a>(
     tab: &'a RequestTabState,
     field: &'a FormField,
-    i: usize,
 ) -> Element<'a, Message> {
     let is_preview = field.field_type == FormFieldType::Text
         && !crate::ui::request::cell::is_inline(&field.value);
@@ -87,11 +86,11 @@ fn preview_actions<'a>(
             .size(10)
             .color(Palette::text_muted())
         )
-        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(i)))
+        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(field.id.clone())))
         .style(iced::widget::button::text)
         .padding([3, 4]),
         button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(i)))
+            .on_press(Message::Request(RequestMsg::FormValueCopy(field.id.clone())))
             .style(iced::widget::button::text)
             .padding([3, 4]),
     ]
@@ -117,16 +116,16 @@ fn form_value_viewer<'a>(
     let count = viewer.page_count();
     let page = viewer.page().min(count - 1);
     let (start, end) = viewer.page_span(&field.value);
-    let index = field_index(tab, field);
+    let id = field.id.as_str();
     let editor: Element<'a, Message> = viewer.editor().view().map(move |editor_message| {
-        Message::Request(RequestMsg::FormValueEdited(index, editor_message))
+        Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
     });
 
     let prev = button(icons::arrow_left().size(11).color(Palette::text_muted()))
         .padding([4, 6])
         .style(iced::widget::button::text);
     let prev = if page > 0 {
-        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(index)))
+        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(id.to_owned())))
     } else {
         prev
     };
@@ -134,7 +133,7 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let next = if page + 1 < count {
-        next.on_press(Message::Request(RequestMsg::FormValuePageNext(index)))
+        next.on_press(Message::Request(RequestMsg::FormValuePageNext(id.to_owned())))
     } else {
         next
     };
@@ -179,15 +178,6 @@ fn form_value_viewer<'a>(
     )
 }
 
-/// Row index of `field` for page messages (ids are stable, indices are not —
-/// resolve at render time).
-fn field_index(tab: &RequestTabState, field: &FormField) -> usize {
-    tab.form_fields
-        .iter()
-        .position(|f| f.id == field.id)
-        .unwrap_or(usize::MAX)
-}
-
 /// Section header above a split pane (GraphQL's Query / Variables).
 fn pane_label(label: &'static str) -> Element<'static, Message> {
     container(text(label).size(10).color(Palette::text_muted()))
@@ -209,6 +199,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
     let fields = &tab.form_fields;
     let mut col = column![].spacing(0);
     for (i, field) in fields.iter().enumerate() {
+        let id = field.id.as_str();
         let is_file = field.field_type == FormFieldType::File;
         let accent = Palette::accent();
         let muted = Palette::text_muted();
@@ -218,7 +209,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                 .size(10)
                 .color(if is_file { accent } else { muted }),
         )
-        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(i)))
+        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(id.to_owned())))
         .style(move |_, _| iced::widget::button::Style {
             background: if is_file {
                 Some(Background::Color(Palette::accent_soft()))
@@ -239,7 +230,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             let label = field.file_name.as_deref().unwrap_or("Choose file…");
             row![
                 button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(i)))
+                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(id.to_owned())))
                     .style(|_, s| iced::widget::button::Style {
                         background: Some(Background::Color(
                             if matches!(s, iced::widget::button::Status::Hovered) {
@@ -268,7 +259,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                 12.0,
                 [4, 6],
                 Length::Fill,
-                move |s| Message::Request(RequestMsg::FormFieldValueChanged(i, s)),
+                move |s| Message::Request(RequestMsg::FormFieldValueChanged(id.to_owned(), s)),
             )
         };
 
@@ -281,12 +272,12 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                     12.0,
                     [4, 6],
                     120,
-                    move |s| Message::Request(RequestMsg::FormFieldKeyChanged(i, s)),
+                    move |s| Message::Request(RequestMsg::FormFieldKeyChanged(id.to_owned(), s)),
                 ),
                 value_widget,
-                preview_actions(tab, field, i),
+                preview_actions(tab, field),
                 button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(i)))
+                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(id.to_owned())))
                     .style(iced::widget::button::text)
                     .padding([3, 6]),
             ]

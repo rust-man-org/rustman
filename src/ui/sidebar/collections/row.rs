@@ -8,9 +8,9 @@ use crate::app::tree::{DropZones, NodeKind, drop_zones};
 use crate::domain::request::HttpMethod;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{Rename, TreeDrag, rename_input_id};
-use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
+use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align};
-use crate::ui::components::{button, field};
+use crate::ui::components::{button, field, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_SM, ICON_LG, ICON_SM, MONO, ROW_HEIGHT, SPACE_MD, SPACE_XS, TAB_INDICATOR,
@@ -19,7 +19,7 @@ use crate::ui::theme::{
 use crate::ui::tree_label::{Face, Measured};
 
 use super::drag_row::drag_row;
-use super::menu::row_menu;
+use super::menu::{refresh_message, row_menu};
 use super::cache::Line;
 use super::model::{Row, RowKind};
 
@@ -88,10 +88,9 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
     }
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
-    let id = row.id.clone();
     let selected = cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
     let base = draggable(cx, index, line, selected);
-    let actions = actions_button(cx.t, id, menu_open);
+    let actions = actions_button(cx.t, row, menu_open);
     if cx.drag.is_some() {
         return base;
     }
@@ -120,7 +119,7 @@ fn draggable(cx: &Context<'_>, index: usize, line: &Line, selected: bool) -> Ele
     let padded = |indent: f32| {
         container(body(t, line)).height(Length::Fill).align_y(Alignment::Center).padding(Padding {
             left: indent,
-            right: ACTIONS,
+            right: actions_width(row),
             ..Padding::ZERO
         })
     };
@@ -190,7 +189,15 @@ pub fn face(row: &Row) -> Face {
 
 /// Room for the label of `row` in a tree `width` px wide.
 pub fn label_budget(row: &Row, width: f32) -> f32 {
-    width - SPACE_MD - row.depth as f32 * INDENT - lead_width(row) - ACTIONS
+    width - SPACE_MD - row.depth as f32 * INDENT - lead_width(row) - actions_width(row)
+}
+
+/// Room kept free at the right for the row's buttons.
+fn actions_width(row: &Row) -> f32 {
+    match row.kind {
+        RowKind::Collection { refreshable: true, .. } => ACTIONS + CONTROL_SM,
+        _ => ACTIONS,
+    }
 }
 
 fn lead_width(row: &Row) -> f32 {
@@ -208,7 +215,7 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             .color(t.method_color(method.as_str()))
             .width(*METHOD_COLUMN)
             .into(),
-        RowKind::Collection { expanded } | RowKind::Folder { expanded } => {
+        RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
             let chevron = if *expanded { icons::chevron_down() } else { icons::chevron_right() };
             row![
                 container(chevron.size(ICON_SM).color(t.text_muted))
@@ -224,10 +231,17 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     row![lead, label].align_y(Alignment::Center).into()
 }
 
-fn actions_button(t: &'static Tokens, id: String, open: bool) -> Element<'static, Message> {
+/// The "…" menu button, after a Refresh button on collections imported
+/// from a URL.
+fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static, Message> {
     let more = icon_button_toggled(t, icons::more(), IconSize::Small, open)
-        .on_press(Message::Sidebar(SidebarMsg::ContextMenuOpened(id)));
-    container(more)
+        .on_press(Message::Sidebar(SidebarMsg::ContextMenuOpened(item.id.clone())));
+    let mut buttons = row![].align_y(Alignment::Center);
+    if let RowKind::Collection { refreshable: true, .. } = item.kind {
+        let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(refresh_message(item.id.clone()));
+        buttons = buttons.push(tooltip(t, refresh, "Refresh from source", None));
+    }
+    container(buttons.push(more))
         .width(Length::Fill)
         .height(ROW_HEIGHT)
         .align_x(Alignment::End)

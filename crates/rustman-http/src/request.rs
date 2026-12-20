@@ -1,11 +1,13 @@
 use base64::{Engine as _, engine::general_purpose};
-use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
-use reqwest::{Client, Method, RequestBuilder, Url};
+use reqwest::{Client, Method, RequestBuilder};
 use rustman_core::domain::headers::Headers;
 use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{ApiKeyLocation, HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
+use rustman_core::domain::request::{HttpMethod, graphql_body};
+use rustman_core::domain::resolved::{
+    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
+};
 
 use crate::auth::auth_header;
 use crate::error::SendError;
@@ -20,51 +22,37 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Built, SendError> {
+    let url = request.full_url();
     let ResolvedRequest {
         method,
-        url,
-        query,
-        headers,
+        mut headers,
         auth,
         body,
+        ..
     } = request;
     let has_payload =
         !headers.is_empty() || !matches!(auth, Auth::None) || !matches!(body, ResolvedBody::None);
-    let query_key = match &auth {
-        Auth::ApiKey {
-            name,
-            value,
-            location: ApiKeyLocation::Query,
-        } if !name.is_empty() => Some((name.clone(), value.clone())),
-        _ => None,
-    };
+    if matches!(&body, ResolvedBody::Form(fields) if is_multipart_form(fields)) {
+        headers.retain(|name, value| !is_multipart_type(name, value));
+    }
     let builder = client.request(reqwest_method(&method), url);
-    let mut request = with_body(builder.headers(header_map(headers, auth)?), body)?
+    let request = with_body(builder.headers(header_map(headers, &auth)?), body)?
         .build()
         .map_err(SendError::Transport)?;
-    append_query(request.url_mut(), query.iter().chain(&query_key));
     Ok(Built {
         request,
         has_payload,
     })
 }
 
-/// Adds `pairs` after the URL's own query. A pair without a value goes as a
-/// bare flag (`?debug`), the way the URL bar writes it.
-fn append_query<'a>(url: &mut Url, pairs: impl IntoIterator<Item = &'a (String, String)>) {
-    let mut pairs = pairs.into_iter().peekable();
-    // Even an untouched serializer leaves a `?` on a URL that had no query.
-    if pairs.peek().is_none() {
-        return;
-    }
-    let mut query = url.query_pairs_mut();
-    for (key, value) in pairs {
-        if value.is_empty() {
-            query.append_key_only(key);
-        } else {
-            query.append_pair(key, value);
-        }
-    }
+/// A `Content-Type: multipart/…` row, which can't carry the boundary the
+/// form is sent with.
+fn is_multipart_type(name: &str, value: &str) -> bool {
+    name.eq_ignore_ascii_case(CONTENT_TYPE.as_str())
+        && value
+            .trim_start()
+            .get(..10)
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("multipart/"))
 }
 
 fn reqwest_method(method: &HttpMethod) -> Method {
@@ -81,7 +69,7 @@ fn reqwest_method(method: &HttpMethod) -> Method {
 
 /// The header rows, then the auth header, which replaces any row with its
 /// name, then the encodings Rustman decodes unless the rows name their own.
-fn header_map(headers: Headers, auth: Auth<String>) -> Result<HeaderMap, SendError> {
+fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendError> {
     let mut map = HeaderMap::with_capacity(headers.len() + 2);
     for (name, value) in headers {
         let name =
@@ -120,16 +108,12 @@ fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestB
     })
 }
 
-/// Multipart when any field is a file; otherwise urlencoded, which is what
-/// login-style form endpoints accept.
+/// Urlencoded unless [`is_multipart_form`].
 fn with_form(
     builder: RequestBuilder,
     fields: Vec<ResolvedField<'_>>,
 ) -> Result<RequestBuilder, SendError> {
-    if !fields
-        .iter()
-        .any(|f| matches!(f.value, FieldValue::File { .. }))
-    {
+    if !is_multipart_form(&fields) {
         let pairs: Vec<(&str, &str)> = fields
             .iter()
             .filter_map(|f| match &f.value {

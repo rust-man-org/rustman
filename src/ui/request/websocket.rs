@@ -9,12 +9,16 @@ use crate::{
     ui::{
         icons,
         theme::{MONO, Palette, TEXT_SM, TEXT_CAPTION},
+        widgets::keyed_list::keyed_list,
     },
 };
 
 /// Messages the feed draws, newest last: a widget each, every frame, so
 /// the rest of the kept history waits off screen.
 const FEED_SHOWN: usize = 200;
+
+/// Widget id of the message draft field.
+pub const DRAFT_INPUT_ID: &str = "ws-draft";
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let ws = &tab.ws;
@@ -46,10 +50,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     if hidden > 0 {
         feed = feed.push(text(format!("{hidden} earlier messages not shown")).size(TEXT_CAPTION).color(Palette::text_subtle()));
     }
-    for msg in ws.messages.newest(FEED_SHOWN) {
-        feed = feed.push(message_bubble(msg));
-    }
-    if ws.messages.is_empty() {
+    if !ws.messages.is_empty() {
+        feed = feed.push(keyed_list(ws.messages.newest(FEED_SHOWN).map(|(seq, msg)| (seq, message_bubble(msg)))).spacing(4));
+    } else {
         feed = feed.push(
             container(
                 text(if ws.connected {
@@ -68,6 +71,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     let send_row = row![
         text_input("Message to send…", &ws.draft)
+            .id(DRAFT_INPUT_ID)
             .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
             .on_submit(Message::Request(RequestMsg::WsSend))
             .size(12)

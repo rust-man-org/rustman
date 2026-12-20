@@ -184,6 +184,15 @@ fn resolve_field<'a>(field: &'a FormField, env: Option<&AppEnvironment>) -> Reso
     }
 }
 
+/// Whether a form goes as `multipart/form-data`: it has a file field. A
+/// form of text alone goes urlencoded, which is what login-style form
+/// endpoints accept.
+pub fn is_multipart_form(fields: &[ResolvedField<'_>]) -> bool {
+    fields
+        .iter()
+        .any(|f| matches!(f.value, FieldValue::File { .. }))
+}
+
 impl ResolvedBody<'_> {
     /// The body as the text that goes out, for scripts to read: a GraphQL
     /// request's JSON document, or its query when the variables can't be

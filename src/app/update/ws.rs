@@ -76,8 +76,25 @@ mod tests {
             feed.push(WsMessage::text(&i.to_string(), WsFrame::Received));
         }
         assert_eq!(feed.len(), crate::state::tabs::FEED_MESSAGES);
-        assert_eq!(feed.newest(usize::MAX).next().map(|m| m.text.as_str()), Some("5"));
-        assert_eq!(feed.newest(1).next().map(|m| m.text.as_str()), Some("1004"));
+        assert_eq!(feed.newest(usize::MAX).next().map(|(_, m)| m.text.as_str()), Some("5"));
+        assert_eq!(feed.newest(1).next().map(|(_, m)| m.text.as_str()), Some("1004"));
+    }
+
+    /// A message keeps its number as older ones are dropped and newer ones
+    /// arrive, which is what keys its bubble in the feed.
+    #[test]
+    fn each_message_keeps_its_sequence_number() {
+        let mut feed = crate::state::tabs::WsFeed::default();
+        for i in 0..crate::state::tabs::FEED_MESSAGES + 5 {
+            feed.push(WsMessage::text(&i.to_string(), WsFrame::Received));
+        }
+        for (seq, message) in feed.newest(usize::MAX) {
+            assert_eq!(seq.to_string(), message.text);
+        }
+        feed.clear();
+        feed.push(WsMessage::text("after", WsFrame::Received));
+        let numbers: Vec<u64> = feed.newest(10).map(|(seq, _)| seq).collect();
+        assert_eq!(numbers, [crate::state::tabs::FEED_MESSAGES as u64 + 5], "numbers are never reused");
     }
 
     #[test]

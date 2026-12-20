@@ -126,13 +126,15 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.95.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
 
       - name: Build (release)
-        run: cargo build --release
+        run: |
+          cargo build --release
+          cargo build --release -p rustman-cli
 
       - name: Package binary
         # Ship the desktop entry, icon and installer alongside the binary. A
@@ -150,11 +152,18 @@ jobs:
           chmod +x dist/rustman/install-desktop-entry.sh dist/rustman/rustman
           tar czf rustman-linux-${{ matrix.arch }}.tar.gz -C dist rustman
 
+      - name: Package CLI
+        # Arch before OS, so the in-app updater (which matches "linux-<arch>")
+        # can never pick the CLI archive instead of the app.
+        run: tar czf rustman-cli-${{ matrix.arch }}-linux.tar.gz -C target/release rustman-cli
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          files: rustman-linux-${{ matrix.arch }}.tar.gz
+          files: |
+            rustman-linux-${{ matrix.arch }}.tar.gz
+            rustman-cli-${{ matrix.arch }}-linux.tar.gz
 
   # ── Rustman iced · macOS universal binary ────────────────────────────────────
   build-macos-iced:
@@ -175,7 +184,7 @@ jobs:
           echo "Patched Cargo.toml to $VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
@@ -183,10 +192,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build arm64
-        run: cargo build --release --target aarch64-apple-darwin
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin -p rustman-cli
 
       - name: Build x86_64
-        run: cargo build --release --target x86_64-apple-darwin
+        run: |
+          cargo build --release --target x86_64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin -p rustman-cli
 
       - name: Create universal binary
         run: |
@@ -194,6 +207,14 @@ jobs:
             target/aarch64-apple-darwin/release/rustman \
             target/x86_64-apple-darwin/release/rustman \
             -output rustman-universal
+
+      - name: Package CLI
+        run: |
+          lipo -create \
+            target/aarch64-apple-darwin/release/rustman-cli \
+            target/x86_64-apple-darwin/release/rustman-cli \
+            -output rustman-cli
+          tar czf rustman-cli-universal-macos.tar.gz rustman-cli
 
       - name: Package universal binary (for in-app self-update)
         run: |
@@ -270,6 +291,7 @@ jobs:
           files: |
             Rustman-macos-universal.dmg
             Rustman-macos-universal.tar.gz
+            rustman-cli-universal-macos.tar.gz
 
   # ── Rustman iced · Windows ───────────────────────────────────────────────────
   build-windows-iced:
@@ -299,23 +321,29 @@ jobs:
           Write-Host "Patched Cargo.toml to $env:VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.95.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
 
       - name: Build (release)
-        run: cargo build --release
+        run: |
+          cargo build --release
+          cargo build --release -p rustman-cli
 
       - name: Package binary
         shell: pwsh
-        run: Compress-Archive -Path target\release\rustman.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
+        run: |
+          Compress-Archive -Path target\release\rustman.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
+          Compress-Archive -Path target\release\rustman-cli.exe -DestinationPath rustman-cli-${{ matrix.arch }}-windows.zip
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          files: rustman-windows-${{ matrix.arch }}.zip
+          files: |
+            rustman-windows-${{ matrix.arch }}.zip
+            rustman-cli-${{ matrix.arch }}-windows.zip
 
   # ── Checksums the in-app updater verifies downloads against ──────────────────
   checksums:

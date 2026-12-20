@@ -8,6 +8,7 @@ use crate::state::tabs::RequestTabState;
 use crate::ui::theme::Tokens;
 
 pub mod body;
+pub mod console;
 pub mod cookies;
 pub mod header;
 pub mod headers;
@@ -37,7 +38,7 @@ pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         ResponseTab::Body => body::view(tab),
         ResponseTab::Headers => headers::view(tab),
         ResponseTab::Cookies => cookies::view(tab),
-        ResponseTab::Tests => tests::view(tab),
+        ResponseTab::Tests => tests::view(tab, t),
     };
     column![bar, content].into()
 }

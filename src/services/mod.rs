@@ -3,6 +3,7 @@
 
 pub mod files;
 pub mod format;
+pub mod source;
 pub mod spreadsheet;
 
 pub use rustman_formats::{curl, import};

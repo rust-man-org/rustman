@@ -225,7 +225,7 @@ fn write_sample_db(conn: &Connection) {
     for r in sample.all_requests() {
         storage::create_request(conn, r).unwrap();
     }
-    storage::add_history(conn, &history_entry()).unwrap();
+    storage::add_history(conn, history_entry()).unwrap();
     storage::save_session(conn, &full_session()).unwrap();
 }
 
@@ -959,7 +959,7 @@ fn git_repos_golden_loads() {
 #[test]
 fn git_repos_golden_matches_writer() {
     let dir = TempDir::new("repos-golden-write");
-    repos::save(dir.path(), &git_repos());
+    repos::save(dir.path(), &git_repos()).unwrap();
     let written = std::fs::read_to_string(dir.path().join("git_repos.json")).unwrap();
     assert_golden("git_repos.json", &json(&written));
 }

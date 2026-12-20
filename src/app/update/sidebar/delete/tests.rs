@@ -25,6 +25,7 @@ fn workspace(state: &mut AppState) -> (String, String) {
         id: "acme".into(),
         name: "Acme API".into(),
         created_at: 0,
+        source: None,
     };
     storage::create_collection(db, &acme).unwrap();
     let users = Group::new("acme".into(), true, "Users".into(), 0);
@@ -116,6 +117,25 @@ fn an_undone_request_comes_back_as_it_was_and_rebinds_its_tabs() {
     assert_eq!(tab.saved_as, Some(("acme".into(), "d".into())));
     assert!(!tab.modified);
     assert!(state.sidebar.undo.is_none());
+}
+
+/// What was typed into a deleted request's tab stays unsaved once the
+/// deletion is undone.
+#[test]
+fn a_tab_edited_after_its_request_was_deleted_comes_back_modified() {
+    let (mut state, _dir) = app();
+    workspace(&mut state);
+    let request = state.requests["acme"][0].clone();
+    state.tabs.open_request(&request);
+    let _ = send(&mut state, SidebarMsg::DeleteRequest {
+        id: "a".into(),
+        collection_id: "acme".into(),
+    });
+    let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::UrlChanged("https://edited.example".into())));
+    let _ = send(&mut state, SidebarMsg::UndoDelete);
+    let tab = state.tabs.active_tab();
+    assert_eq!(tab.saved_as, Some(("acme".into(), "a".into())));
+    assert!(tab.modified);
 }
 
 #[test]
