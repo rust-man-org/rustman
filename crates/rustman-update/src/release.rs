@@ -71,12 +71,7 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
         return Ok(None);
     }
     let archive = pick_asset(&release.assets, &latest, target, asset_extension())?;
-    let checksums = release
-        .assets
-        .iter()
-        .find(|a| a.name == CHECKSUMS_ASSET)
-        .map(|a| trusted(&a.browser_download_url))
-        .transpose()?;
+    let checksums = checksum_url(&release.assets, &latest)?;
     Ok(Some(UpdateInfo {
         version: latest,
         current: current.to_owned(),
@@ -88,10 +83,19 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
     }))
 }
 
+/// The trusted URL of the release's `SHA256SUMS`, or an error when the
+/// release has none: an update is never installed unverified.
+fn checksum_url(assets: &[GhAsset], release: &str) -> Result<String, UpdateError> {
+    let asset = assets
+        .iter()
+        .find(|a| a.name == CHECKSUMS_ASSET)
+        .ok_or_else(|| UpdateError::MissingChecksums(release.to_owned()))?;
+    trusted(&asset.browser_download_url)
+}
+
 /// Installs exactly the release `update` describes, which [`check`] found
 /// and the user accepted, after making sure it is still newer than
-/// `current` and, when the release lists checksums, that the archive
-/// matches its own.
+/// `current` and that the archive matches the release's `SHA256SUMS`.
 pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String, UpdateError> {
     if !version_gt(&update.version, current) {
         return Err(UpdateError::NotNewer {
@@ -102,10 +106,8 @@ pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String
     let client = download_client(current)?;
     let asset = &update.asset;
     let archive = download(&client, &asset.url, MAX_ARCHIVE_BYTES).await?;
-    if let Some(checksums) = &asset.checksums {
-        let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES).await?;
-        verify(&archive, &asset.name, &checksums)?;
-    }
+    let checksums = download(&client, &asset.checksums, MAX_CHECKSUMS_BYTES).await?;
+    verify(&archive, &asset.name, &checksums)?;
     let appimage = asset.name.ends_with(".AppImage");
     tokio::task::spawn_blocking(move || {
         if appimage {
@@ -391,6 +393,27 @@ mod tests {
     }
 
     #[test]
+    fn misses_a_release_without_checksums_and_refuses_an_untrusted_one() {
+        let missing = checksum_url(&[asset("rustman-linux-x86_64.tar.gz")], "1.2.3").unwrap_err();
+        assert!(
+            matches!(&missing, UpdateError::MissingChecksums(release) if release == "1.2.3"),
+            "{missing}"
+        );
+        let sums = |url: &str| GhAsset {
+            name: CHECKSUMS_ASSET.to_owned(),
+            browser_download_url: url.to_owned(),
+        };
+        let good = format!(
+            "https://github.com/rust-man-org/rustman/releases/download/v1/{CHECKSUMS_ASSET}"
+        );
+        assert_eq!(checksum_url(&[sums(&good)], "1.2.3").unwrap(), good);
+        assert!(matches!(
+            checksum_url(&[sums("https://evil.test/SHA256SUMS")], "1.2.3"),
+            Err(UpdateError::Untrusted(_))
+        ));
+    }
+
+    #[test]
     fn never_picks_a_nokit_asset() {
         let assets = vec![
             asset("rustman-linux-x86_64-nokit.tar.gz"),
@@ -457,7 +480,7 @@ mod tests {
             asset: Asset {
                 name: "a.zip".into(),
                 url: "https://github.com/a.zip".into(),
-                checksums: None,
+                checksums: "https://github.com/SHA256SUMS".into(),
             },
         }
     }

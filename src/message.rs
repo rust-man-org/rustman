@@ -392,10 +392,12 @@ pub enum WsMsg {
     TextFrame {
         tab_id: String,
         text: String,
+        truncated: bool,
     },
     BinaryFrame {
         tab_id: String,
-        data: Vec<u8>,
+        len: usize,
+        head: Vec<u8>,
     },
     Disconnected {
         tab_id: String,

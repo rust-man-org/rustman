@@ -14,14 +14,18 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
                 tab.ws.outgoing_tx = Some(sender);
             }
         }
-        WsMsg::TextFrame { tab_id, text } => {
+        WsMsg::TextFrame { tab_id, text, truncated } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
-                tab.ws.messages.push(WsMessage::text(&text, WsFrame::Received));
+                let mut message = WsMessage::text(&text, WsFrame::Received);
+                if truncated {
+                    message.text.push('…');
+                }
+                tab.ws.messages.push(message);
             }
         }
-        WsMsg::BinaryFrame { tab_id, data } => {
+        WsMsg::BinaryFrame { tab_id, len, head } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
-                tab.ws.messages.push(WsMessage::binary(&data));
+                tab.ws.messages.push(WsMessage::binary_preview(len, &head));
             }
         }
         WsMsg::Disconnected { tab_id } => {
@@ -61,7 +65,14 @@ mod tests {
         let foreground = state.tabs.active_tab().id.clone();
         assert_ne!(background, foreground);
 
-        let _ = handle(&mut state, WsMsg::TextFrame { tab_id: background.clone(), text: "hi".into() });
+        let _ = handle(
+            &mut state,
+            WsMsg::TextFrame {
+                tab_id: background.clone(),
+                text: "hi".into(),
+                truncated: false,
+            },
+        );
         let _ = handle(&mut state, WsMsg::Error { tab_id: "closed-tab".into(), error: "x".into() });
 
         let tab = |id: &str| state.tabs.tabs.iter().find(|t| t.id == id).unwrap();
@@ -95,6 +106,36 @@ mod tests {
         feed.push(WsMessage::text("after", WsFrame::Received));
         let numbers: Vec<u64> = feed.newest(10).map(|(seq, _)| seq).collect();
         assert_eq!(numbers, [crate::state::tabs::FEED_MESSAGES as u64 + 5], "numbers are never reused");
+    }
+
+    #[test]
+    fn a_truncated_text_frame_is_marked_and_binary_previews_match() {
+        let dir = TempDir::new("ws-truncated");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let tab_id = state.tabs.active_tab().id.clone();
+        let _ = handle(
+            &mut state,
+            WsMsg::TextFrame {
+                tab_id: tab_id.clone(),
+                text: "x".repeat(4 * 1024),
+                truncated: true,
+            },
+        );
+        let _ = handle(
+            &mut state,
+            WsMsg::BinaryFrame {
+                tab_id: tab_id.clone(),
+                len: 100,
+                head: vec![0xab; 16],
+            },
+        );
+        let messages = &state.tabs.active_tab().ws.messages;
+        let text = messages.newest(2).next().unwrap().1;
+        assert!(text.text.ends_with('…'));
+        assert_eq!(text.text.len(), 4 * 1024 + '…'.len_utf8());
+        let binary = messages.newest(1).next().unwrap().1;
+        assert!(binary.text.starts_with("binary · 100 B · ab ab"), "{}", binary.text);
+        assert!(binary.text.ends_with(" …"), "{}", binary.text);
     }
 
     #[test]

@@ -30,8 +30,8 @@ pub struct UpdateInfo {
 struct Asset {
     name: String,
     url: String,
-    /// The release's `SHA256SUMS`, when it has one.
-    checksums: Option<String>,
+    /// The release's `SHA256SUMS`, which every install verifies against.
+    checksums: String,
 }
 
 /// The latest release, when it is newer than `current` (the running build's

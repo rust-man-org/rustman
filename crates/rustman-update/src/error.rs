@@ -15,6 +15,8 @@ pub(crate) enum UpdateError {
     },
     #[error("'{0}' not found in archive")]
     NotInArchive(&'static str),
+    #[error("the binary in the archive is larger than {} MB; refusing it", .0 / (1024 * 1024))]
+    ExtractedTooLarge(u64),
     #[error("extracted binary is too small")]
     TooSmall,
     #[error("extracted binary has unknown header {0:02x?} — refusing to replace")]
@@ -36,6 +38,8 @@ pub(crate) enum UpdateError {
     Untrusted(String),
     #[error("the download is larger than {} MB; refusing it", .0 / (1024 * 1024))]
     TooLarge(usize),
+    #[error("release {0} has no SHA256SUMS asset; refusing an update that can't be verified")]
+    MissingChecksums(String),
     #[error("the release's SHA256SUMS isn't text")]
     BadChecksums,
     #[error("the release's SHA256SUMS has no entry for {0}")]

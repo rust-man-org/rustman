@@ -1,3 +1,5 @@
+use std::fs::OpenOptions;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 use crate::error::UpdateError;
@@ -8,6 +10,11 @@ const BIN_NAME: &str = "rustman";
 #[cfg(target_os = "windows")]
 const BIN_NAME: &str = "rustman.exe";
 
+/// The most a release binary may expand to once decompressed. A release
+/// binary is around 30 MB; the archive download is already capped at the same
+/// size, so anything past it is a decompression bomb.
+const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Unpacks the binary from a downloaded archive and swaps it in for the
 /// running executable. Blocking: decompression and file I/O.
 pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> {
@@ -16,14 +23,14 @@ pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> 
         .parent()
         .ok_or(UpdateError::NoExeDir)?
         .join(".rustman-update.tmp");
-    extract_binary(archive, &tmp)?;
-    verify_binary(&tmp)?;
-    self_replace::self_replace(&tmp)?;
-    // The update is in place; a leftover temp file is no reason to fail it.
-    if let Err(e) = std::fs::remove_file(&tmp) {
-        log::warn!("could not remove {}: {e}", tmp.display());
-    }
-    Ok(())
+    let result: Result<(), UpdateError> = (|| {
+        extract_binary(archive, &tmp)?;
+        verify_binary(&tmp)?;
+        self_replace::self_replace(&tmp)?;
+        Ok(())
+    })();
+    remove_temp(&tmp, result.is_ok());
+    result
 }
 
 /// Writes a downloaded `AppImage` over the `AppImage` file the app is running
@@ -44,7 +51,9 @@ fn replace_appimage_at(path: &Path, appimage: &[u8]) -> Result<(), UpdateError> 
         .ok_or(UpdateError::NoAppImageDir)?;
     let tmp = parent.join(".rustman-appimage-update.tmp");
     let result: Result<(), UpdateError> = (|| {
-        std::fs::write(&tmp, appimage)?;
+        let mut file = create_temp(&tmp)?;
+        file.write_all(appimage)?;
+        drop(file);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -60,13 +69,54 @@ fn replace_appimage_at(path: &Path, appimage: &[u8]) -> Result<(), UpdateError> 
     result
 }
 
+/// Removes a temp file, warning only when an update otherwise succeeded and
+/// the leftover could matter. Not finding it is normal: `self_replace` moves
+/// the binary into place on some platforms.
+fn remove_temp(tmp: &Path, succeeded: bool) {
+    if let Err(e) = std::fs::remove_file(tmp)
+        && e.kind() != std::io::ErrorKind::NotFound
+        && succeeded
+    {
+        log::warn!("could not remove {}: {e}", tmp.display());
+    }
+}
+
+/// Creates a fresh temp file, refusing to follow or replace whatever is
+/// already at `path`. A leftover from a killed update is unlinked (a symlink
+/// is removed, never followed) and creation tried once more.
+fn create_temp(path: &Path) -> std::io::Result<std::fs::File> {
+    match open_exclusive(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(path);
+            open_exclusive(path)
+        }
+        other => other,
+    }
+}
+
+fn open_exclusive(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o700);
+    }
+    options.open(path)
+}
+
 /// Refuses anything that doesn't start like an ELF, Mach-O or PE binary.
+/// Reads only the four magic bytes; the file can be hundreds of megabytes.
 fn verify_binary(path: &Path) -> Result<(), UpdateError> {
-    let bytes = std::fs::read(path)?;
-    let magic: [u8; 4] = bytes
-        .get(..4)
-        .and_then(|head| head.try_into().ok())
-        .ok_or(UpdateError::TooSmall)?;
+    let mut file = std::fs::File::open(path)?;
+    let mut magic = [0u8; 4];
+    match file.read_exact(&mut magic) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            return Err(UpdateError::TooSmall);
+        }
+        Err(e) => return Err(e.into()),
+    }
     match magic {
         [0x7f, b'E', b'L', b'F']
         | [0xcf, 0xfa, 0xed, 0xfe]
@@ -79,40 +129,81 @@ fn verify_binary(path: &Path) -> Result<(), UpdateError> {
 
 #[cfg(not(target_os = "windows"))]
 fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    for entry in tarball.entries()? {
-        let mut entry = entry?;
-        // The Linux tarball opens with a `rustman/` directory entry, whose
-        // file name is also `rustman`.
-        let is_binary = entry.header().entry_type().is_file()
-            && entry
-                .path()
-                .is_ok_and(|p| p.file_name() == Some(std::ffi::OsStr::new(BIN_NAME)));
-        if is_binary {
-            let mut file = std::fs::File::create(out)?;
-            std::io::copy(&mut entry, &mut file)?;
-            std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
-            return Ok(());
-        }
-    }
-    Err(UpdateError::NotInArchive(BIN_NAME))
+    extract_binary_capped(archive, out, MAX_BINARY_BYTES)
 }
 
 #[cfg(target_os = "windows")]
 fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
-    let archive_error = |e: zip::result::ZipError| UpdateError::Archive(e.to_string());
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(archive_error)?;
-        if entry.name().rsplit(['/', '\\']).next() == Some(BIN_NAME) {
-            let mut file = std::fs::File::create(out)?;
-            std::io::copy(&mut entry, &mut file)?;
+    extract_binary_capped(archive, out, MAX_BINARY_BYTES)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn extract_binary_capped(archive: &[u8], out: &Path, limit: u64) -> Result<(), UpdateError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let result: Result<(), UpdateError> = (|| {
+        let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+        for entry in tarball.entries()? {
+            let entry = entry?;
+            // The Linux tarball opens with a `rustman/` directory entry, whose
+            // file name is also `rustman`.
+            let is_binary = entry.header().entry_type().is_file()
+                && entry
+                    .path()
+                    .is_ok_and(|p| p.file_name() == Some(std::ffi::OsStr::new(BIN_NAME)));
+            if !is_binary {
+                continue;
+            }
+            let declared = entry.header().size()?;
+            if declared > limit {
+                return Err(UpdateError::ExtractedTooLarge(declared));
+            }
+            let mut file = create_temp(out)?;
+            let copied = std::io::copy(&mut entry.take(limit.saturating_add(1)), &mut file)?;
+            if copied > limit {
+                return Err(UpdateError::ExtractedTooLarge(copied));
+            }
+            file.flush()?;
+            drop(file);
+            std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
             return Ok(());
         }
+        Err(UpdateError::NotInArchive(BIN_NAME))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(out);
     }
-    Err(UpdateError::NotInArchive(BIN_NAME))
+    result
+}
+
+#[cfg(target_os = "windows")]
+fn extract_binary_capped(archive: &[u8], out: &Path, limit: u64) -> Result<(), UpdateError> {
+    let archive_error = |e: zip::result::ZipError| UpdateError::Archive(e.to_string());
+    let result: Result<(), UpdateError> = (|| {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(archive_error)?;
+            if entry.name().rsplit(['/', '\\']).next() != Some(BIN_NAME) {
+                continue;
+            }
+            let declared = entry.size();
+            if declared > limit {
+                return Err(UpdateError::ExtractedTooLarge(declared));
+            }
+            let mut file = create_temp(out)?;
+            let copied = std::io::copy(&mut entry.take(limit.saturating_add(1)), &mut file)?;
+            if copied > limit {
+                return Err(UpdateError::ExtractedTooLarge(copied));
+            }
+            file.flush()?;
+            return Ok(());
+        }
+        Err(UpdateError::NotInArchive(BIN_NAME))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(out);
+    }
+    result
 }
 
 #[cfg(all(test, not(target_os = "windows")))]
@@ -193,6 +284,15 @@ mod tests {
         assert_eq!(err.to_string(), "'rustman' not found in archive");
     }
 
+    #[test]
+    fn a_binary_past_the_extraction_limit_is_refused_and_leaves_no_temp_file() {
+        let out = Scratch::new("too-big");
+        let archive = tarball("rustman/rustman", b"\x7fELF and the rest");
+        let err = extract_binary_capped(&archive, &out.0, 8).unwrap_err();
+        assert!(matches!(err, UpdateError::ExtractedTooLarge(_)), "{err}");
+        assert!(!out.0.exists());
+    }
+
     /// A directory of the test's own under the temp dir, removed on drop.
     struct ScratchDir(std::path::PathBuf);
 
@@ -241,6 +341,21 @@ mod tests {
         assert!(matches!(err, UpdateError::NotABinary(_)));
         assert_eq!(std::fs::read(&path).unwrap(), b"old appimage");
         assert!(!dir.0.join(".rustman-appimage-update.tmp").exists());
+    }
+
+    #[test]
+    fn a_leftover_temp_symlink_is_not_followed() {
+        let dir = ScratchDir::new("appimage-symlink");
+        let path = dir.0.join("Rustman-linux-x86_64.AppImage");
+        let victim = dir.0.join("victim");
+        std::fs::write(&path, b"old appimage").unwrap();
+        std::fs::write(&victim, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.0.join(".rustman-appimage-update.tmp")).unwrap();
+
+        replace_appimage_at(&path, b"\x7fELFnew appimage").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x7fELFnew appimage");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
     }
 
     #[test]

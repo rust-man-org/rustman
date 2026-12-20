@@ -189,7 +189,12 @@ fn pick_collection_file() -> Task<Message> {
                 .await?;
             let limit = crate::consts::IMPORT_FILE_LIMIT;
             Some(match crate::services::files::read_capped(file.path(), limit).await {
-                Ok(bytes) => crate::services::import::import_collection(&String::from_utf8_lossy(&bytes)),
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    tokio::task::spawn_blocking(move || crate::services::import::import_collection(&text))
+                        .await
+                        .unwrap_or_else(|e| Err(format!("Import task failed: {e}")))
+                }
                 Err(e) => Err(e.describe(&file.file_name(), limit)),
             })
         },
@@ -271,12 +276,35 @@ fn save_json(file_name: String, title: &'static str, json: String) -> Task<Messa
 }
 
 /// Writes beside `path`, then renames over it, so a failed write never
-/// destroys the file being replaced.
+/// destroys the file being replaced. Owner-only permissions keep an export
+/// that includes secrets out of other users' reach.
 fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);
-    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // A leftover from a killed export is replaced without following a
+        // symlink someone may have left at the temp path.
+        let mut file = match options.open(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&tmp);
+                options.open(&tmp)?
+            }
+            other => other?,
+        };
+        file.write_all(bytes)?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
     if result.is_err() {
         // Best effort: the write error is the one worth reporting.
         let _ = std::fs::remove_file(&tmp);
@@ -414,6 +442,25 @@ mod tests {
             state.status_message.as_deref().is_some_and(|m| m.contains("Imported 1 request")),
             "{:?}",
             state.status_message
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_is_not_world_readable_and_does_not_follow_a_temp_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new("export-mode");
+        let path = dir.path().join("out.json");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join("out.json.tmp")).unwrap();
+        write_atomically(&path, b"secret").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0
         );
     }
 

@@ -53,13 +53,20 @@ impl WsMessage {
     }
 
     /// A binary frame: its size and its first bytes in hex.
+    #[cfg(test)]
     pub fn binary(data: &[u8]) -> Self {
+        Self::binary_preview(data.len(), &data[..data.len().min(HEX_PREVIEW_BYTES)])
+    }
+
+    /// A binary frame from its length and the leading bytes kept for the
+    /// preview, so the whole frame never crosses the channel.
+    pub fn binary_preview(len: usize, head: &[u8]) -> Self {
         use std::fmt::Write as _;
-        let mut text = format!("binary · {}", rustman_core::text::human_size(data.len()));
-        for (i, byte) in data.iter().take(HEX_PREVIEW_BYTES).enumerate() {
+        let mut text = format!("binary · {}", rustman_core::text::human_size(len));
+        for (i, byte) in head.iter().take(HEX_PREVIEW_BYTES).enumerate() {
             let _ = write!(text, "{}{byte:02x}", if i == 0 { " · " } else { " " });
         }
-        if data.len() > HEX_PREVIEW_BYTES {
+        if len > head.len() {
             text.push_str(" …");
         }
         WsMessage { text, frame: WsFrame::Binary }

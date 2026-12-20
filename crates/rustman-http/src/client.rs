@@ -10,7 +10,7 @@ const LOOPBACK: &str = "localhost,127.0.0.0/8,::1";
 
 /// Connection-level TLS behaviour, for endpoints a browser or curl reaches but
 /// a default rustls client does not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TlsOptions {
     /// Accept self-signed, untrusted or mismatched certificates, like `curl -k`.
     pub accept_invalid_certs: bool,
@@ -22,7 +22,7 @@ pub struct TlsOptions {
 }
 
 /// The TLS version the handshake is restricted to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TlsPin {
     #[default]
     Any,

@@ -387,7 +387,7 @@ mod dirty_tests {
         ] {
             assert!(!marks_session_dirty(&Message::Palette(msg)));
         }
-        let frame = WsMsg::TextFrame { tab_id: "t".into(), text: "hi".into() };
+        let frame = WsMsg::TextFrame { tab_id: "t".into(), text: "hi".into(), truncated: false };
         assert!(!marks_session_dirty(&Message::WebSocket(frame)));
 
         // Picking a palette entry can open a tab or switch the theme.

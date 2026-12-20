@@ -10,6 +10,9 @@ use super::{GitIdentity, open};
 
 /// The working diff stops here; beyond it the panel shows a truncation note.
 const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+/// Files larger than this are marked binary without being loaded into the
+/// diff; an untracked file can be arbitrarily large.
+const MAX_DIFF_BLOB_BYTES: i64 = 8 * 1024 * 1024;
 const DIFF_TRUNCATED: &str = "\n… diff truncated at 2 MB\n";
 
 /// One commit as listed in the history panel.
@@ -177,6 +180,7 @@ pub fn working_diff(data_dir: &Path) -> Result<String, GitError> {
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
         .show_untracked_content(true);
+    opts.max_size(MAX_DIFF_BLOB_BYTES);
     let diff = repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?;
 
     let mut out = String::new();
