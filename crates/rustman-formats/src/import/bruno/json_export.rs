@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::ImportOutcome;
 use super::model::{
     BrunoAuth, BrunoBody, BrunoCollection, BrunoEnvironment, BrunoFolder, BrunoFormField,
-    BrunoHeader, BrunoParam, BrunoRequest, MAX_FOLDER_DEPTH, parse_api_key_location,
+    BrunoHeader, BrunoParam, BrunoRequest, MAX_FOLDER_DEPTH, parse_api_key_location, value_text,
 };
 
 /// Imports a single-file Bruno JSON collection export.
@@ -451,12 +451,4 @@ fn parse_json_environments(val: Option<&Value>) -> Vec<BrunoEnvironment> {
             })
         })
         .collect()
-}
-
-fn value_text(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
 }

@@ -100,7 +100,7 @@ fn sniff_bru(head: &str) -> Confidence {
         if clean.starts_with([' ', '\t']) {
             continue;
         }
-        if clean == "meta {" || clean.starts_with("meta {") {
+        if clean.starts_with("meta {") {
             has_meta = true;
         }
         if matches!(

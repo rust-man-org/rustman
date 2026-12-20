@@ -10,6 +10,7 @@ use rustman_core::domain::{
     group::{ImportedCollection, ImportedGroup},
     request::{ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue},
 };
+use serde_json::Value;
 
 use super::super::ImportOutcome;
 
@@ -663,6 +664,15 @@ impl FolderNode {
             requests: self.requests,
             folders,
         }
+    }
+}
+
+/// Text form of a JSON value, or `None` for null.
+pub(super) fn value_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
     }
 }
 

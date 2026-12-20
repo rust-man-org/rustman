@@ -9,7 +9,7 @@ use super::super::yaml;
 use super::model::{
     BrunoAuth, BrunoBody, BrunoCollection, BrunoEnvironment, BrunoFormField, BrunoHeader,
     BrunoParam, BrunoRequest, TreeBuilder, file_stem, is_ignored_path, normalize_text,
-    parse_api_key_location,
+    parse_api_key_location, value_text,
 };
 use super::{BrunoFile, ImportOutcome};
 
@@ -443,14 +443,6 @@ fn data_as_text(data: Option<&Value>) -> String {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),
         Some(other) => serde_json::to_string_pretty(other).unwrap_or_default(),
-    }
-}
-
-fn value_text(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
     }
 }
 
