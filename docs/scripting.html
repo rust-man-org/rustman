@@ -308,12 +308,13 @@
     <p>
       <code>body()</code> and <code>url()</code> return the text as written, so a
       <code>{{variable}}</code> in them is not filled in. For a GraphQL body, <code>body()</code>
-      and <code>set_body</code> work on the query.
+      returns the JSON document that will be sent (<code>{"query": ..., "variables": ...}</code>).
     </p>
     <p>
       <code>set_header</code> and <code>set_body</code> change only the request being sent, never
       what is saved in the editor, and they do nothing in a test script. <code>set_body</code>
-      works on JSON, Text and GraphQL bodies. A header the Auth tab sends (<code>Authorization</code>,
+      replaces the body for this send: JSON and GraphQL bodies are sent as JSON, and a text, form
+      or empty body becomes text. A header the Auth tab sends (<code>Authorization</code>,
       <code>Cookie</code> or the API key header) replaces any header with the same name.
     </p>
     <p>
@@ -437,8 +438,8 @@
         <tr><td>headers()</td><td>() → object</td><td>Every header, with the same request/response split as <code>header()</code>.</td></tr>
         <tr><td>set_header(name, value)</td><td>(string, any) → null</td><td>Sets a header on the outgoing request. Pre-request scripts only. The value converts like <code>set_env</code>, so <code>set_header("X-User-Detail", claims.payload)</code> sends JSON.</td></tr>
         <tr><td>cookie(name)</td><td>(string) → string</td><td>Case-insensitive lookup in the request's Cookie string. <strong>"" if absent.</strong></td></tr>
-        <tr><td>body()</td><td>() → string</td><td>The request body: as written, or as <code>set_body</code> left it. In a test script, the body that was sent. <code>response.text()</code> is what came back.</td></tr>
-        <tr><td>set_body(value)</td><td>(any) → null</td><td>Replaces the JSON or Text body, or the GraphQL query, for this send. Pre-request scripts only. Converts like <code>set_env</code>.</td></tr>
+        <tr><td>body()</td><td>() → string</td><td>The request body: as written, or as <code>set_body</code> left it. For a GraphQL body, the JSON document sent. In a test script, the body that was sent. <code>response.text()</code> is what came back.</td></tr>
+        <tr><td>set_body(value)</td><td>(any) → null</td><td>Replaces the request body for this send. JSON and GraphQL bodies stay JSON; a text, form or empty body becomes text. Pre-request scripts only. Converts like <code>set_env</code>.</td></tr>
         <tr><td>url()</td><td>() → string</td><td>The request URL as typed, <code>{{variables}}</code> not filled in.</td></tr>
         <tr><td>test(name, condition)</td><td>(string, any) → null</td><td>A pass in the Tests tab when <code>condition</code> is truthy, a fail otherwise.</td></tr>
         <tr><td>print(value)</td><td>(any) → null</td><td>A line in the Tests tab's Console. Lists and objects print as JSON.</td></tr>
@@ -639,10 +640,12 @@ BUILT-IN FUNCTIONS:
   set_header(name, value)                (pre-request scripts only)
   cookie(name) -&gt; string                 ("" if absent; the request's Cookie
                                            string, not the response's Set-Cookie)
-  body() -&gt; string                       (the request body as written; in a test
-                                           script, the body that was sent)
-  set_body(value)                        (pre-request only; replaces a JSON or
-                                           Text body, or the GraphQL query)
+  body() -&gt; string                       (the request body as written; for
+                                           GraphQL, the JSON document sent; in a
+                                           test script, the body that was sent)
+  set_body(value)                        (pre-request only; replaces the request
+                                           body: JSON and GraphQL stay JSON, a
+                                           text, form or empty body becomes text)
   url() -&gt; string                        (the request URL as typed)
   test(name, condition)                  (passes when condition is truthy)
   print(value)                           (debug log, no assertion)
