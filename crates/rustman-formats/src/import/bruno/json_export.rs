@@ -59,7 +59,7 @@ pub(super) fn import_json_export(text: &str) -> Result<ImportOutcome, String> {
         }
         col.headers = parse_json_headers(root_req.get("headers"));
         col.variables = parse_json_vars(root_req.get("vars").and_then(|v| v.get("req")));
-        if has_json_scripts(root_req) {
+        if root_req.as_object().is_some_and(has_json_scripts) {
             col.skipped_scripts += 1;
         }
     }
@@ -145,7 +145,7 @@ fn parse_json_request(
     let (query_params, path_params) = parse_json_params(req.get("params"));
     let body = parse_json_body(req.get("body"));
     let auth = parse_json_auth(req.get("auth"));
-    let has_scripts_or_tests = has_json_scripts(&Value::Object(req.clone()));
+    let has_scripts_or_tests = has_json_scripts(req);
 
     BrunoRequest {
         name,
@@ -161,7 +161,7 @@ fn parse_json_request(
     }
 }
 
-fn has_json_scripts(req: &Value) -> bool {
+fn has_json_scripts(req: &serde_json::Map<String, Value>) -> bool {
     let non_empty_str = |v: Option<&Value>| {
         v.and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty())
