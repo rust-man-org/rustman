@@ -40,11 +40,12 @@ pub fn text_cell<'a>(
     size: f32,
     padding: impl Into<iced::Padding>,
     width: impl Into<Length>,
-    on_input: impl Fn(String) -> Message + 'a,
+    on_input: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
     if is_inline(value) {
         return text_input(placeholder, value)
             .on_input(on_input)
+            .on_paste(move |s| on_input(s).pasted())
             .size(size)
             .padding(padding)
             .width(width)

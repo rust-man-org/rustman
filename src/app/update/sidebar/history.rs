@@ -17,10 +17,10 @@ pub(super) fn open(state: &mut AppState, id: String) -> Task<Message> {
         return Task::none();
     };
     let read = store.read(move |store| storage::history_entry(store.connection(), &id).map_err(StoreError::new));
-    Task::perform(read, |result| Message::Sidebar(SidebarMsg::HistoryRequestLoaded(result)))
+    Task::perform(read, |result| Message::Sidebar(SidebarMsg::HistoryRequestLoaded(result.map(|e| e.map(Box::new)))))
 }
 
-pub(super) fn loaded(state: &mut AppState, result: Result<Option<HistoryEntry>, String>) {
+pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntry>>, String>) {
     match result {
         Ok(Some(entry)) => {
             open_as_draft(state, &entry);
@@ -109,7 +109,7 @@ mod tests {
         let entry = rustman_testkit::history_entry();
         let tabs = state.tabs.tabs.len();
         for _ in 0..2 {
-            let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(entry.clone()))));
+            let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))));
         }
         assert_eq!(state.tabs.tabs.len(), tabs + 2, "the second open doesn't just focus the first");
         assert!(state.tabs.tabs[tabs..].iter().all(|t| t.saved_as.is_none() && t.id != entry.request.id));
@@ -166,7 +166,7 @@ mod tests {
                 bytes: 2048,
             },
         ];
-        let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(entry))));
+        let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry)))));
         let size = |bytes| human_size(bytes);
         assert_eq!(
             state.status_message,

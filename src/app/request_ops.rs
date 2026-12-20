@@ -31,7 +31,7 @@ pub(crate) fn format_body(
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => AppMsg::Noop,
-                out = tokio::task::spawn_blocking(move || format::pretty_json(&text, use_tabs)) => {
+                out = tokio::task::spawn_blocking(move || format::pretty_json(&text, use_tabs).filter(|pretty| *pretty != text)) => {
                     match out {
                         Ok(Some(text)) => AppMsg::Formatted { generation, tab_id, target, text },
                         _ => AppMsg::Noop,
@@ -64,10 +64,13 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let mut model = state.tabs.active_tab().to_request();
     let env = state.environments.iter_mut().find(|e| e.is_active);
     let env_id = env.as_ref().map(|e| e.id.clone());
-    let mut scripts = prepare(&Engine, &global_script, &mut model, env);
+    let scripts = prepare(&Engine, &global_script, &mut model, env);
     scripting::save_env_changes(state, env_id.as_deref(), &scripts);
-    if let Some(error) = scripts.error.take() {
-        state.tabs.active_tab_mut().script_error = Some(error.clone());
+    let tab = state.tabs.active_tab_mut();
+    tab.set_script_logs(scripts.logs);
+    tab.script_error.clone_from(&scripts.error);
+    tab.test_results.clear();
+    if let Some(error) = scripts.error {
         fail_before_sending(state, error);
         return Task::none();
     }
@@ -83,9 +86,6 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let tab = state.tabs.active_tab_mut();
     tab.is_loading = true;
     tab.response = None;
-    tab.set_script_logs(scripts.logs);
-    tab.script_error = None;
-    tab.test_results.clear();
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
     let tab_id = tab.id.clone();
@@ -105,7 +105,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             }
         },
         move |outcome| match outcome {
-            Some(result) => Message::App(AppMsg::HttpResponse { generation, result }),
+            Some(result) => Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) }),
             None => Message::App(AppMsg::Noop),
         },
     )
@@ -173,6 +173,7 @@ pub(crate) fn save_request(state: &mut AppState, tab_id: &str, request_id: Strin
     model.sort_order = placement.sort_order;
     let req = SavedRequest::from(model);
     tab.saved_as = Some((placement.collection_id.clone(), request_id.clone()));
+    tab.last_edit = None;
     // Saved once the write is queued; one that fails marks the tab unsaved
     // again (`AppMsg::RequestSaveFailed`).
     match &state.store {
@@ -202,7 +203,7 @@ fn reveal(state: &mut AppState, placement: &Placement) {
         state.sidebar.expanded.insert(placement.collection_id.clone());
         return;
     };
-    loop {
+    for _ in 0..=state.groups.len() {
         state.sidebar.expanded.insert(current.clone());
         let Some(g) = state.groups.iter().find(|g| g.id == current) else {
             break;
@@ -217,72 +218,11 @@ fn reveal(state: &mut AppState, placement: &Placement) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::thread::{self, JoinHandle};
-
-    use futures_util::StreamExt;
-    use iced_runtime::Action;
-
     use super::*;
     use crate::domain::environment::AppEnvironment;
     use crate::domain::request::{BodyType, HttpMethod, KeyValue};
     use crate::state::tabs::make_code_editor;
-    use crate::test_support::TempDir;
-
-    /// Serves one request with `200 ok`, yielding the raw request it got.
-    /// Join it only once a response arrived, so it can't wait forever.
-    fn serve_once() -> (String, JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0; 4096];
-            let complete = |raw: &[u8]| {
-                let text = String::from_utf8_lossy(raw);
-                let Some((head, body)) = text.split_once("\r\n\r\n") else { return false };
-                let length = head
-                    .lines()
-                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
-                    .unwrap_or(0);
-                body.len() >= length
-            };
-            while !complete(&raw) {
-                let n = stream.read(&mut buf).unwrap();
-                assert!(n > 0, "the client closed before sending the whole request");
-                raw.extend_from_slice(&buf[..n]);
-            }
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
-            String::from_utf8_lossy(&raw).into_owned()
-        });
-        (url, server)
-    }
-
-    /// Runs `task` to the end and feeds every message it produces back
-    /// through `update`, as the runtime would.
-    fn complete(state: &mut AppState, task: Task<Message>) {
-        let Some(stream) = iced_runtime::task::into_stream(task) else { return };
-        let messages: Vec<Message> = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(
-                stream
-                    .filter_map(|action| async move {
-                        match action {
-                            Action::Output(message) => Some(message),
-                            _ => None,
-                        }
-                    })
-                    .collect(),
-            );
-        for message in messages {
-            let follow_up = crate::app::update::update(state, message);
-            complete(state, follow_up);
-        }
-    }
+    use crate::test_support::{TempDir, serve_once};
 
     #[test]
     fn scripts_shape_the_request_that_is_sent_and_test_what_was_sent() {
@@ -294,7 +234,7 @@ mod tests {
             variables: [("token".to_owned(), "old".to_owned())].into(),
             is_active: true,
         }];
-        let (url, server) = serve_once();
+        let (url, server) = serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
         let tab = state.tabs.active_tab_mut();
         tab.url = url;
         tab.method = HttpMethod::Post;
@@ -310,7 +250,7 @@ mod tests {
         tab.test_editor = make_code_editor("test(\"saw the sent body\", body() == \"sent\")", "txt");
 
         let task = send_request(&mut state);
-        complete(&mut state, task);
+        crate::app::settle(&mut state, task);
 
         let tab = state.tabs.active_tab();
         assert_eq!(tab.response.as_ref().and_then(|r| r.error.clone()), None);
@@ -320,5 +260,46 @@ mod tests {
         assert_eq!(tab.script_error, None);
         let results: Vec<_> = tab.test_results.iter().map(|t| (t.name.as_str(), t.passed)).collect();
         assert_eq!(results, [("saw the sent body", true)], "body() in a test is the body sent");
+    }
+
+    #[test]
+    fn a_failed_pre_request_script_shows_this_sends_logs_not_the_last_ones() {
+        use rustman_core::script::{ScriptLog, ScriptSource};
+        let dir = TempDir::new("send-script-fails");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.global_pre_request_editor = iced::widget::text_editor::Content::with_text("print(\"this send\")");
+        let tab = state.tabs.active_tab_mut();
+        tab.url = "http://127.0.0.1:9".into();
+        tab.pre_request_editor = make_code_editor("set_env(", "txt");
+        tab.set_script_logs(vec![ScriptLog { source: ScriptSource::Test, text: "last send".into() }]);
+        tab.test_results = vec![crate::state::tabs::TestResult { name: "old".into(), passed: true }];
+
+        let _ = send_request(&mut state);
+
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.script_logs, [ScriptLog { source: ScriptSource::GlobalPreRequest, text: "this send".into() }]);
+        assert_eq!(tab.console_editor.text(), "[global pre] this send");
+        assert!(tab.test_results.is_empty());
+        assert!(tab.script_error.as_deref().is_some_and(|e| e.starts_with("Pre-request script error")));
+    }
+
+    #[test]
+    fn revealing_a_request_in_a_folder_cycle_ends() {
+        use crate::domain::group::Group;
+        let dir = TempDir::new("reveal-cycle");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let group = |id: &str, parent: &str| Group {
+            id: id.into(),
+            parent_id: parent.into(),
+            parent_is_collection: false,
+            name: id.into(),
+            sort_order: 0,
+        };
+        state.groups = vec![group("a", "b"), group("b", "a")];
+        let placement = Placement { collection_id: "c".into(), group_id: Some("a".into()), sort_order: 0 };
+
+        reveal(&mut state, &placement);
+
+        assert!(state.sidebar.expanded.contains("a") && state.sidebar.expanded.contains("b"));
     }
 }

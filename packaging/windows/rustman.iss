@@ -10,15 +10,25 @@
 ;   or:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\rustman.iss
 ;
 ; CI overrides version and arch:
-;   ISCC.exe /DMyAppVersion=0.4.0 /DMyArch=x86_64 packaging\windows\rustman.iss
+;   ISCC.exe /DMyAppVersion=0.4.1 /DMyArch=x86_64 packaging\windows\rustman.iss
 ;
 ; Keep MyAppVersion in sync with Cargo.toml when building by hand.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.0"
+  #define MyAppVersion "0.4.1"
 #endif
 #ifndef MyArch
   #define MyArch "x86_64"
+#endif
+
+; x64compatible also matches ARM64, so gate by arch or the arm64 installer
+; would install its ARM64 binary on an x64 machine.
+#if MyArch == "aarch64"
+  #define MyArchAllowed "arm64"
+  #define MyArchInstallMode "arm64"
+#else
+  #define MyArchAllowed "x64compatible"
+  #define MyArchInstallMode "x64compatible"
 #endif
 
 #define MyAppName "Rustman"
@@ -50,8 +60,8 @@ WizardStyle=modern
 ; Per-user install by default; the dialog can elevate for all users.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#MyArchAllowed}
+ArchitecturesInstallIn64BitMode={#MyArchInstallMode}
 DisableProgramGroupPage=yes
 
 [Languages]

@@ -6,6 +6,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::domain::environment::AppEnvironment;
+use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
@@ -187,7 +188,7 @@ fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
 
 /// The open environment's variables: key and value cells that stay
 /// borderless until focused, a remove button on hover, and an add row.
-fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [(String, String)]) -> Element<'a, Message> {
+fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> Element<'a, Message> {
     let columns = row![
         text("Variable").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
         text("Value").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
@@ -199,9 +200,8 @@ fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [(String, String
         bottom: SPACE_XS,
         ..Padding::ZERO
     })];
-    for (index, (key, value)) in rows.iter().enumerate() {
-        let row = variable_row(t, env_id, index, key, value, shadowed(rows, index));
-        table = table.push(row);
+    for (index, variable) in rows.iter().enumerate() {
+        table = table.push(variable_row(t, env_id, variable, shadowed(rows, index)));
     }
     let add = iced::widget::button(
         row![icons::plus().size(ICON_SM), text("Add variable").size(TEXT_SM)]
@@ -231,11 +231,10 @@ fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [(String, String
 fn variable_row<'a>(
     t: &'static Tokens,
     env_id: &'a str,
-    index: usize,
-    key: &'a str,
-    value: &'a str,
+    variable: &'a KeyValue,
     duplicate: bool,
 ) -> Element<'a, Message> {
+    let id = variable.id.as_str();
     let cell = |placeholder: &'static str, value: &'a str| {
         text_input(placeholder, value)
             .size(TEXT_SM)
@@ -243,15 +242,15 @@ fn variable_row<'a>(
             .padding([SPACE_XS, SPACE_XS + 2.0])
             .style(move |_, status| field::cell(t, status))
     };
-    let key_cell = cell("name", key)
+    let key_cell = cell("name", &variable.key)
         .style(move |_, status| iced::widget::text_input::Style {
             value: if duplicate { t.status.error } else { t.text },
             ..field::cell(t, status)
         })
-        .on_input(move |k| Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(env_id.to_owned(), index, k)))
+        .on_input(move |k| Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(env_id.to_owned(), id.to_owned(), k)))
         .width(Length::FillPortion(KEY_PORTION));
-    let value_cell = cell("value", value)
-        .on_input(move |v| Message::Sidebar(SidebarMsg::EnvironmentVarValueChanged(env_id.to_owned(), index, v)))
+    let value_cell = cell("value", &variable.value)
+        .on_input(move |v| Message::Sidebar(SidebarMsg::EnvironmentVarValueChanged(env_id.to_owned(), id.to_owned(), v)))
         .width(Length::FillPortion(VALUE_PORTION));
     let base = container(row![key_cell, value_cell].spacing(SPACE_MD).align_y(Alignment::Center))
         .height(ROW_HEIGHT)
@@ -262,7 +261,7 @@ fn variable_row<'a>(
             ..Padding::ZERO
         });
     let remove = icon_button(t, icons::close(), IconSize::Small)
-        .on_press(Message::Sidebar(SidebarMsg::EnvironmentVarRemoved(env_id.to_owned(), index)));
+        .on_press(Message::Sidebar(SidebarMsg::EnvironmentVarRemoved(env_id.to_owned(), id.to_owned())));
     let actions = container(remove)
         .width(Length::Fill)
         .height(ROW_HEIGHT)
@@ -324,10 +323,12 @@ mod tests {
     #[test]
     fn the_name_field_keeps_focus_when_it_becomes_a_duplicate() {
         let t = crate::ui::theme::Tokens::for_theme(0);
-        let mut tree = Tree::new(variable_row(t, "env", 1, "bas", "x", false));
+        let typed = |key: &str| KeyValue { key: key.to_owned(), value: "x".to_owned(), ..KeyValue::new_empty() };
+        let (before, after) = (typed("bas"), typed("base"));
+        let mut tree = Tree::new(variable_row(t, "env", &before, false));
         first_input(&mut tree).expect("the name field").focus();
 
-        tree.diff(variable_row(t, "env", 1, "base", "x", true));
+        tree.diff(variable_row(t, "env", &after, true));
         assert!(first_input(&mut tree).is_some_and(|input| input.is_focused()));
     }
 }

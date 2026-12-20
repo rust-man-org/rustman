@@ -16,7 +16,7 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             if let Err(cleanup) = std::fs::remove_file(&temp)
                 && cleanup.kind() != io::ErrorKind::NotFound
             {
-                eprintln!("rustman: cannot remove {}: {cleanup}", temp.display());
+                log::warn!("cannot remove {}: {cleanup}", temp.display());
             }
             Err(e)
         }

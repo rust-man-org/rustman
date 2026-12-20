@@ -1,11 +1,22 @@
 mod clash;
+mod merge;
+mod refresh;
+#[cfg(test)]
+mod source_tests;
+mod url;
 
 use std::fmt::Write as _;
 
 use iced::Task;
+use rustman_core::run::SendOptions;
+use rustman_core::store::Change;
+use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
 use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
+use crate::services::http::ReqwestTransport;
+use crate::services::import::ImportOutcome;
+use crate::services::source::{self, Fetch, Fetched};
 
 pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
     match msg {
@@ -58,7 +69,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
         ]),
 
         ImportMsg::CollectionsImported(outcome) => {
-            clash::add(state, outcome.collections, 0, outcome.warnings);
+            add(state, outcome);
             Task::none()
         }
 
@@ -81,7 +92,55 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             state.status_message = Some(format!("Import error: {e}"));
             Task::none()
         }
+
+        ImportMsg::Url(msg) => url::handle(state, msg),
+        ImportMsg::Refresh(msg) => refresh::handle(state, msg),
     }
+}
+
+fn add(state: &mut AppState, outcome: ImportOutcome) {
+    outcome.log_warnings();
+    for mut env in outcome.environments {
+        if state.environments.iter().any(|e| e.name == env.name) {
+            continue;
+        }
+        env.is_active = state.environments.is_empty();
+        state.write(vec![Change::PutEnvironment(env.clone())]);
+        state.environments.push(env);
+    }
+    clash::add(state, outcome.collections, 0, outcome.warnings);
+}
+
+/// Fetches `what` off the UI thread with the app's HTTP client, so its TLS
+/// settings and timeout apply, `{{variables}}` from the active environment
+/// and bodies capped like imported files. `done` wraps the outcome unless
+/// `cancel` fires first.
+fn fetch_source(
+    state: &AppState,
+    what: Fetch,
+    cancel: CancellationToken,
+    done: impl FnOnce(Result<Fetched, String>) -> Message + Send + 'static,
+) -> Task<Message> {
+    let client = match state.http() {
+        Ok(client) => client.clone(),
+        Err(e) => return Task::done(done(Err(format!("Couldn't set up the HTTP client: {e}")))),
+    };
+    let transport = ReqwestTransport::new(client);
+    let env = state.active_env().cloned();
+    let options = SendOptions {
+        timeout: state.request_timeout(),
+        body_limit: crate::consts::IMPORT_FILE_LIMIT,
+    };
+    Task::perform(
+        async move {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                outcome = source::fetch(&transport, what, env.as_ref(), &options) => Some(outcome),
+            }
+        },
+        move |outcome| outcome.map_or(Message::App(AppMsg::Noop), done),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -148,10 +207,7 @@ fn import_summary(requests: usize, warnings: &[String]) -> String {
     }
     let s = if warnings.len() == 1 { "" } else { "s" };
     let _ = write!(summary, " · {} warning{s}: ", warnings.len());
-    summary.push_str(&warnings.iter().take(WARNINGS_LISTED).cloned().collect::<Vec<_>>().join("; "));
-    if warnings.len() > WARNINGS_LISTED {
-        let _ = write!(summary, "; and {} more", warnings.len() - WARNINGS_LISTED);
-    }
+    summary.push_str(&rustman_core::text::listed(warnings, WARNINGS_LISTED));
     summary
 }
 
@@ -264,6 +320,26 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let _ = crate::app::update::update(&mut state, crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)));
         assert!(state.status_message.as_deref().is_some_and(|m| m.contains("1 warning")));
+    }
+
+    #[test]
+    fn a_postman_file_s_variables_arrive_as_an_environment_once() {
+        let postman = r#"{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "variable":[{"key":"base","value":"https://shop.example"}],
+            "item":[{"name":"List","request":{"method":"GET","url":"{{base}}/items"}}]}"#;
+        let dir = TempDir::new("postman-variables");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        for _ in 0..2 {
+            let outcome = crate::services::import::import_collection(postman).expect("valid Postman file");
+            let _ = crate::app::update::update(&mut state, crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)));
+        }
+        let [env] = state.environments.as_slice() else { panic!("{:?}", state.environments) };
+        assert_eq!((env.name.as_str(), env.is_active), ("Shop", true), "the only environment is the active one");
+        assert_eq!(env.variables.get("base").map(String::as_str), Some("https://shop.example"));
+        let _ = state.db();
+        let reloaded = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(reloaded.environments.len(), 1, "saved, and not added twice");
+        assert!(reloaded.environments[0].is_active);
     }
 
     #[test]

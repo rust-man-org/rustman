@@ -13,6 +13,7 @@ fn app() -> (AppState, TempDir) {
             id: id.into(),
             name: id.into(),
             created_at: 0,
+            source: None,
         };
         storage::create_collection(&state.db(), &collection).unwrap();
         state.collections.push(collection);

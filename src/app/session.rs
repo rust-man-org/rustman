@@ -42,7 +42,7 @@ pub(crate) fn save_before_exit(state: &mut AppState) {
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {
-        eprintln!("rustman: the last save didn't land: {e}");
+        log::error!("the last save didn't land: {e}");
     }
 }
 

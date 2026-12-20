@@ -26,6 +26,9 @@ pub struct GitPanel {
     /// for the one before is recognised and dropped.
     pub generation: u64,
     pub jobs: JobQueue,
+    /// The window asked to close while jobs ran; it closes once they are
+    /// done and their results are applied.
+    pub close_when_idle: Option<iced::window::Id>,
 }
 
 impl GitPanel {
@@ -67,8 +70,11 @@ pub enum GitPrompt {
         /// instead.
         enclosing: Option<PathBuf>,
     },
-    /// A branch switch was refused: these uncommitted files would be lost.
+    /// A branch switch in `repo` was refused: these uncommitted files would
+    /// be lost.
     Switch {
+        repo: String,
+        generation: u64,
         branch: String,
         changes: Vec<String>,
     },

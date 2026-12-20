@@ -102,6 +102,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             created_at: 0,
+            source: None,
         });
     }
 

@@ -1,15 +1,19 @@
 use rusqlite::{Connection, params};
-use rustman_core::domain::collection::Collection;
+use rustman_core::domain::collection::{Collection, CollectionSource};
 
 use crate::error::{DbError, atomically};
 use crate::groups;
+use crate::rows::decode;
 
 pub(crate) fn all(conn: &Connection) -> Result<Vec<Collection>, DbError> {
-    let mut stmt =
-        conn.prepare("SELECT id, name, created_at FROM collections ORDER BY created_at ASC")?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, created_at, source FROM collections ORDER BY created_at ASC")?;
     let rows = stmt.query_map([], |r| {
+        let id: String = r.get(0)?;
+        let source: Option<String> = r.get(3)?;
         Ok(Collection {
-            id: r.get(0)?,
+            source: source.and_then(|json| decode(&json, "source of collection", &id)),
+            id,
             name: r.get(1)?,
             created_at: r.get(2)?,
         })
@@ -19,20 +23,24 @@ pub(crate) fn all(conn: &Connection) -> Result<Vec<Collection>, DbError> {
 
 pub(crate) fn insert(conn: &Connection, c: &Collection) -> Result<(), DbError> {
     conn.execute(
-        "INSERT INTO collections (id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![c.id, c.name, c.created_at],
+        "INSERT INTO collections (id, name, created_at, source) VALUES (?1, ?2, ?3, ?4)",
+        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?],
     )?;
     Ok(())
 }
 
-/// Inserts `c`, or renames the collection with its id.
+/// Inserts `c`, or renames the collection with its id and sets its source.
 pub(crate) fn upsert(conn: &Connection, c: &Collection) -> Result<(), DbError> {
     conn.execute(
-        "INSERT INTO collections (id, name, created_at) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name",
-        params![c.id, c.name, c.created_at],
+        "INSERT INTO collections (id, name, created_at, source) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, source = excluded.source",
+        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?],
     )?;
     Ok(())
+}
+
+fn source_json(source: Option<&CollectionSource>) -> Result<Option<String>, DbError> {
+    Ok(source.map(serde_json::to_string).transpose()?)
 }
 
 pub(crate) fn rename(conn: &Connection, id: &str, name: &str) -> Result<(), DbError> {

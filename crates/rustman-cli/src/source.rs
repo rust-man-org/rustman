@@ -4,7 +4,7 @@ use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
-use rustman_formats::import::import_collection;
+use rustman_formats::import::{ImportOutcome, import_collection};
 use rustman_store::SqliteStore;
 use serde::Deserialize;
 
@@ -15,7 +15,8 @@ pub(crate) struct Loaded {
     pub(crate) collections: Vec<ImportedCollection>,
     /// The app's global scripts, for a collection saved in the app.
     pub(crate) global: Scripts,
-    /// The `--env` environment, or an empty one, with the `--var`s set. It
+    /// The `--env` environment, or an empty one, with the `--var`s set and
+    /// a file's own variables, like a Postman collection's, under both. It
     /// lives for the whole run, so what one request's scripts set, the next
     /// one reads.
     pub(crate) env: AppEnvironment,
@@ -30,11 +31,12 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         Some(saved_data(&data_dir(options))?)
     };
     let workspace = saved.as_ref().map(|(ws, _)| ws);
-    let (collections, global) = match &saved {
-        Some((ws, global)) if !from_file => {
-            (vec![saved_collection(ws, &options.source)?], global.clone())
-        }
-        _ => (collections_in(file)?, Scripts::default()),
+    let (outcome, global) = match &saved {
+        Some((ws, global)) if !from_file => (
+            vec![saved_collection(ws, &options.source)?].into(),
+            global.clone(),
+        ),
+        _ => (imported(file)?, Scripts::default()),
     };
     let mut env = match (&options.env, workspace) {
         (Some(name), Some(ws)) => saved_env(ws, name)?,
@@ -45,9 +47,12 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
             is_active: true,
         },
     };
+    for (key, value) in outcome.environments.into_iter().flat_map(|e| e.variables) {
+        env.variables.entry(key).or_insert(value);
+    }
     env.variables.extend(options.vars.iter().cloned());
     Ok(Loaded {
-        collections,
+        collections: outcome.collections,
         global,
         env,
     })
@@ -133,12 +138,12 @@ fn unique<'a, T>(
     }
 }
 
-fn collections_in(file: &Path) -> Result<Vec<ImportedCollection>, String> {
+fn imported(file: &Path) -> Result<ImportOutcome, String> {
     let text = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
     let outcome = import_collection(&text)?;
     for warning in &outcome.warnings {
         eprintln!("rustman-cli: {}: {warning}", file.display());
     }
-    Ok(outcome.collections)
+    Ok(outcome)
 }

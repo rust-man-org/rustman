@@ -197,17 +197,23 @@ pub(super) fn push(path: &Path) -> GitMsg {
 
 /// Saved edits go to disk before pulling, so git refuses to overwrite them
 /// instead of the pull silently replacing them in the workspace.
-pub(super) fn pull(repo: String, tree: &Tree) -> GitMsg {
+pub(super) fn pull(repo: String, tree: Tree) -> GitMsg {
     let pulled = tree.write().and_then(|_| vcs::pull(&tree.path));
     match pulled {
-        Ok(summary) => synced(repo, &tree.path, format!("Pull: {summary}")),
+        Ok(summary) => synced(repo, tree, format!("Pull: {summary}")),
         Err(e) => error(&e),
     }
 }
 
 /// A safe switch writes the saved collections first, so a saved but
 /// uncommitted edit counts as a change the checkout refuses to overwrite.
-pub(super) fn switch(repo: String, tree: &Tree, branch: String, discard: bool) -> GitMsg {
+pub(super) fn switch(
+    repo: String,
+    generation: u64,
+    tree: Tree,
+    branch: String,
+    discard: bool,
+) -> GitMsg {
     let mode = if discard {
         Checkout::DiscardChanges
     } else {
@@ -220,19 +226,26 @@ pub(super) fn switch(repo: String, tree: &Tree, branch: String, discard: bool) -
             .and_then(|_| vcs::checkout_branch(&tree.path, &branch, mode))
     };
     match switched {
-        Ok(()) => synced(repo, &tree.path, format!("Switched to {branch}")),
-        Err(GitError::Dirty(changes)) => GitMsg::SwitchBlocked { branch, changes },
+        Ok(()) => synced(repo, tree, format!("Switched to {branch}")),
+        Err(GitError::Dirty(changes)) => GitMsg::SwitchBlocked {
+            repo,
+            generation,
+            branch,
+            changes,
+        },
         Err(e) => error(&e),
     }
 }
 
-pub(super) fn restore(repo: String, path: &Path, commit: &str) -> GitMsg {
-    match vcs::read_commit_collections(path, commit) {
+/// The collections as committed in `commit`, in place of the tree's.
+pub(super) fn restore(repo: String, tree: Tree, commit: &str) -> GitMsg {
+    match vcs::read_commit_collections(&tree.path, commit) {
         Ok(loaded) => GitMsg::Synced(Box::new(SyncPayload {
             repo_id: repo,
+            global_script: vcs::read_commit_global_script(&tree.path, commit),
+            base: tree.collections,
             loaded,
             label: format!("Restored {}", short_hash(commit)),
-            global_script: vcs::read_commit_global_script(path, commit),
         })),
         Err(e) => error(&e),
     }
@@ -242,14 +255,16 @@ fn short_hash(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
-/// The working tree's collections after git changed it.
-fn synced(repo: String, path: &Path, label: String) -> GitMsg {
-    match vcs::load_collections_from(path) {
+/// The working tree's collections after git changed it, in place of the
+/// tree's.
+fn synced(repo: String, tree: Tree, label: String) -> GitMsg {
+    match vcs::load_collections_from(&tree.path) {
         Ok(loaded) => GitMsg::Synced(Box::new(SyncPayload {
             repo_id: repo,
+            global_script: vcs::read_global_script(&tree.path),
+            base: tree.collections,
             loaded,
             label,
-            global_script: vcs::read_global_script(path),
         })),
         Err(e) => error(&e),
     }

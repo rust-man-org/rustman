@@ -2,6 +2,8 @@
 //! optional trailing area (status, actions, a body-type menu) on the right,
 //! a hairline along the bottom that the active tab's 2 px accent covers.
 
+use std::time::Instant;
+
 use iced::widget::{Space, button, container, row, stack, text};
 use iced::{Alignment, Background, Color, Element, Length, Padding};
 
@@ -62,7 +64,7 @@ pub struct TabBar<'a, M> {
     tokens: &'a Tokens,
     tabs: Vec<Tab<'a, M>>,
     trailing: Option<Element<'a, M>>,
-    progress: Option<f32>,
+    progress: Option<Instant>,
 }
 
 impl<'a, M: Clone + 'a> TabBar<'a, M> {
@@ -85,9 +87,10 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         self
     }
 
-    /// Show the indeterminate loading bar along the bottom at `phase`.
-    pub fn progress(mut self, phase: Option<f32>) -> Self {
-        self.progress = phase;
+    /// Show the indeterminate loading bar along the bottom, sweeping since
+    /// `started`.
+    pub fn progress(mut self, started: Option<Instant>) -> Self {
+        self.progress = started;
         self
     }
 
@@ -116,8 +119,8 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                 .align_y(Alignment::End)
         };
         let mut layers = stack![bottom(hairline(t)), items];
-        if let Some(phase) = self.progress {
-            layers = layers.push(bottom(progress::indeterminate(t, phase).into()));
+        if let Some(started) = self.progress {
+            layers = layers.push(bottom(progress::indeterminate(t, started).into()));
         }
         layers.width(Length::Fill).into()
     }

@@ -17,6 +17,7 @@ const ACTIONS: Actions<Message> = Actions {
     value: |i, s| Message::Request(RequestMsg::ParamValueChanged(i, s)),
     remove: |i| Message::Request(RequestMsg::ParamRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::ParamAppended(field, s)),
+    paste: Message::pasted,
 };
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {

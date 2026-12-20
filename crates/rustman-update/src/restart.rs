@@ -23,7 +23,7 @@ pub fn restart() -> Result<Infallible, String> {
             .arg(&exe)
             .output()
         {
-            eprintln!("rustman: could not clear the quarantine flag: {e}");
+            log::warn!("could not clear the quarantine flag: {e}");
         }
     }
 

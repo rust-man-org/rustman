@@ -11,7 +11,7 @@ use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
-use crate::state::tabs::{EditKind, RequestTabState, body_syntax, editor_message_edits_content};
+use crate::state::tabs::{EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content};
 use rustman_core::text::human_size;
 
 /// Pasted commands above this size parse on the blocking pool, so a huge
@@ -40,15 +40,28 @@ fn row_mut<'a>(rows: &'a mut [crate::domain::request::KeyValue], id: &str) -> Op
     rows.iter_mut().find(|r| r.id == id)
 }
 
-/// Rewrites an open bulk editor from its rows after they were restored: the
-/// editor's text is what becomes the rows once it closes.
+/// Rewrites an open bulk editor from its rows after they changed outside
+/// it: the editor's next edit turns its whole text back into rows.
 fn show_rows_in_bulk_editors(tab: &mut RequestTabState) {
     use iced::widget::text_editor::Content;
     if tab.headers_bulk.is_some() {
-        tab.headers_bulk = Some(Content::with_text(&serialize_bulk_kv(&tab.headers)));
+        tab.headers_bulk = Some(Content::with_text(&serialize_bulk_kv(&tab.headers, false)));
     }
     if tab.params_bulk.is_some() {
-        tab.params_bulk = Some(Content::with_text(&serialize_bulk_kv(&tab.params)));
+        tab.params_bulk = Some(Content::with_text(&serialize_bulk_kv(&tab.params, true)));
+    }
+}
+
+/// Opens a bulk editor on `rows`, or closes it. Its edits became rows as
+/// they were typed, so closing only hides it: parsing the text again would
+/// rewrite rows a line can't hold exactly.
+fn toggle_bulk_editor(
+    bulk: &mut Option<iced::widget::text_editor::Content>,
+    rows: &[crate::domain::request::KeyValue],
+    params: bool,
+) {
+    if bulk.take().is_none() {
+        *bulk = Some(iced::widget::text_editor::Content::with_text(&serialize_bulk_kv(rows, params)));
     }
 }
 
@@ -90,34 +103,64 @@ fn send(state: &mut AppState) -> Task<Message> {
     task
 }
 
+/// Addresses what a code editor's task sends back to tab `tab_id`: a Ctrl+V
+/// clipboard read can finish after a switch to another tab.
+fn for_tab(
+    tab_id: &str,
+    task: Task<iced_code_editor::Message>,
+    edited: impl Fn(iced_code_editor::Message) -> RequestMsg + Send + 'static,
+) -> Task<Message> {
+    let tab_id = tab_id.to_owned();
+    task.map(move |m| Message::Request(RequestMsg::ForTab(tab_id.clone(), Box::new(edited(m)))))
+}
+
 pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
+    let (tab, edit) = match &msg {
+        RequestMsg::ForTab(tab_id, edit) => (state.tabs.get_mut(tab_id), &**edit),
+        edit => (Some(state.tabs.active_tab_mut()), edit),
+    };
+    let Some(tab) = tab else { return Task::none() };
+    let own_step = record_undo(tab, edit);
+    let task = apply(state, msg);
+    if own_step {
+        state.tabs.active_tab_mut().last_edit = None;
+    }
+    task
+}
+
+/// Takes one step back (or, `forward`, ahead) in the active tab's history.
+/// The tab is unmodified again once it holds what it was last saved as.
+fn walk_history(state: &mut AppState, forward: bool) {
     let tab = state.tabs.active_tab_mut();
-    record_undo(tab, &msg);
+    if tab.step_history(forward) {
+        tab.modified = match &tab.saved_as {
+            Some(link) => !crate::app::tree::saved_request(&state.requests, link)
+                .is_some_and(|saved| tab.matches_saved(Some(saved))),
+            None => !tab.matches_saved(None),
+        };
+        show_rows_in_bulk_editors(tab);
+    }
+}
+
+fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
+    let (tab, msg) = match msg {
+        RequestMsg::ForTab(tab_id, msg) => {
+            let Some(tab) = state.tabs.get_mut(&tab_id) else { return Task::none() };
+            (tab, *msg)
+        }
+        msg => (state.tabs.active_tab_mut(), msg),
+    };
     match msg {
-        RequestMsg::Undo => {
-            if let Some(prev) = tab.undo.pop() {
-                let current = tab.restore_edit(prev);
-                tab.redo.push(current);
-                tab.last_edit = None;
-                tab.modified = true;
-                show_rows_in_bulk_editors(tab);
-            }
-        }
-        RequestMsg::Redo => {
-            if let Some(next) = tab.redo.pop() {
-                let current = tab.restore_edit(next);
-                tab.undo.push(current);
-                tab.last_edit = None;
-                tab.modified = true;
-                show_rows_in_bulk_editors(tab);
-            }
-        }
+        RequestMsg::Undo => walk_history(state, false),
+        RequestMsg::Redo => walk_history(state, true),
+        RequestMsg::Pasted(edit) => return handle(state, *edit),
         RequestMsg::UrlChanged(v) => {
             // The bar editor already holds this text; rebuilding it here
             // would reset the cursor on every keystroke.
             tab.url = v;
             tab.params = sync_params_from_url(&tab.url, &tab.params);
             tab.modified = true;
+            show_rows_in_bulk_editors(tab);
         }
         RequestMsg::UrlEdited(action) => {
             tab.revealed = true;
@@ -204,7 +247,7 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 };
                 tab.body_editor.set_syntax(syntax);
             }
-            return task.map(|m| Message::Request(RequestMsg::BodyEdited(m)));
+            return for_tab(&tab.id, task, RequestMsg::BodyEdited);
         }
         RequestMsg::GraphQLVariablesEdited(msg) => {
             if editor_message_edits_content(&msg) {
@@ -212,29 +255,24 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
             // Always JSON, never sniffed: this pane only ever holds variables.
             tab.graphql_variables_editor.set_syntax("json");
-            return tab
-                .graphql_variables_editor
-                .update(&msg)
-                .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
+            let task = tab.graphql_variables_editor.update(&msg);
+            return for_tab(&tab.id, task, RequestMsg::GraphQLVariablesEdited);
         }
         RequestMsg::PreRequestScriptEdited(msg) => {
             if editor_message_edits_content(&msg) {
                 tab.modified = true;
             }
-            return tab
-                .pre_request_editor
-                .update(&msg)
-                .map(|m| Message::Request(RequestMsg::PreRequestScriptEdited(m)));
+            let task = tab.pre_request_editor.update(&msg);
+            return for_tab(&tab.id, task, RequestMsg::PreRequestScriptEdited);
         }
         RequestMsg::TestScriptEdited(msg) => {
             if editor_message_edits_content(&msg) {
                 tab.modified = true;
             }
-            return tab
-                .test_editor
-                .update(&msg)
-                .map(|m| Message::Request(RequestMsg::TestScriptEdited(m)));
+            let task = tab.test_editor.update(&msg);
+            return for_tab(&tab.id, task, RequestMsg::TestScriptEdited);
         }
+        RequestMsg::ForTab(..) => {}
         RequestMsg::NewTab => {
             state.tabs.new_tab();
             return super::app_msg::focus_url_bar(state);
@@ -298,7 +336,7 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let _ = handle(state, RequestMsg::ParamAdded);
             let row = state.tabs.active_tab().params.last().map(|p| p.id.clone()).unwrap_or_default();
             let focus = focus_cell(&row, field);
-            let edited = handle(state, match field {
+            let edited = type_into_added_row(state, match field {
                 crate::message::KvField::Key => RequestMsg::ParamKeyChanged(row, text),
                 crate::message::KvField::Value => RequestMsg::ParamValueChanged(row, text),
             });
@@ -308,7 +346,7 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let _ = handle(state, RequestMsg::HeaderAdded);
             let row = state.tabs.active_tab().headers.last().map(|h| h.id.clone()).unwrap_or_default();
             let focus = focus_cell(&row, field);
-            let edited = handle(state, match field {
+            let edited = type_into_added_row(state, match field {
                 crate::message::KvField::Key => RequestMsg::HeaderKeyChanged(row, text),
                 crate::message::KvField::Value => RequestMsg::HeaderValueChanged(row, text),
             });
@@ -344,41 +382,31 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::HeadersBulkToggle => {
-            if let Some(content) = tab.headers_bulk.take() {
-                tab.headers = parse_bulk_kv(&content.text(), false);
-            } else {
-                let text = serialize_bulk_kv(&tab.headers);
-                tab.headers_bulk = Some(iced::widget::text_editor::Content::with_text(&text));
-            }
-            tab.modified = true;
+            toggle_bulk_editor(&mut tab.headers_bulk, &tab.headers, false);
         }
         RequestMsg::HeadersBulkEdited(action) => {
             if let Some(content) = &mut tab.headers_bulk {
+                let edits = action.is_edit();
                 content.perform(action);
-                let text = content.text();
-                tab.headers = parse_bulk_kv(&text, false);
-                tab.modified = true;
+                if edits {
+                    tab.headers = parse_bulk_kv(&content.text(), false);
+                    tab.modified = true;
+                }
             }
         }
         RequestMsg::ParamsBulkToggle => {
-            if let Some(content) = tab.params_bulk.take() {
-                tab.params = parse_bulk_kv(&content.text(), true);
-                let url = sync_url_from_params(&tab.url, &tab.params);
-            tab.set_url(url);
-            } else {
-                let text = serialize_bulk_kv(&tab.params);
-                tab.params_bulk = Some(iced::widget::text_editor::Content::with_text(&text));
-            }
-            tab.modified = true;
+            toggle_bulk_editor(&mut tab.params_bulk, &tab.params, true);
         }
         RequestMsg::ParamsBulkEdited(action) => {
             if let Some(content) = &mut tab.params_bulk {
+                let edits = action.is_edit();
                 content.perform(action);
-                let text = content.text();
-                tab.params = parse_bulk_kv(&text, true);
-                let url = sync_url_from_params(&tab.url, &tab.params);
-            tab.set_url(url);
-                tab.modified = true;
+                if edits {
+                    tab.params = parse_bulk_kv(&content.text(), true);
+                    let url = sync_url_from_params(&tab.url, &tab.params);
+                    tab.set_url(url);
+                    tab.modified = true;
+                }
             }
         }
         RequestMsg::BearerTokenChanged(v) => {
@@ -402,12 +430,11 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.modified = true;
         }
         RequestMsg::AuthTypeChanged(v) => {
-            if let Ok(a) = v.parse() {
-                if tab.auth_type != a {
+            if let Ok(a) = v.parse()
+                && tab.auth_type != a {
                     tab.auth_type = a;
                     tab.modified = true;
                 }
-            }
         }
         RequestMsg::CookieStringChanged(v) => {
             tab.cookie_string = v;
@@ -422,28 +449,29 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.modified = true;
         }
         RequestMsg::JwtAlgoChanged(v) => {
-            tab.jwt_algo = v;
-            tab.modified = true;
-        }
-        RequestMsg::FormFieldTypeToggled(i) => {
-            use crate::domain::request::FormFieldType;
-            if i < tab.form_fields.len() {
-                tab.form_fields[i].field_type =
-                    if tab.form_fields[i].field_type == FormFieldType::Text {
-                        FormFieldType::File
-                    } else {
-                        FormFieldType::Text
-                    };
+            if tab.jwt_algo != v {
+                tab.jwt_algo = v;
                 tab.modified = true;
             }
         }
-        RequestMsg::FormFieldPickFile(index) => {
+        RequestMsg::FormFieldTypeToggled(id) => {
+            use crate::domain::request::FormFieldType;
+            if let Some(field) = tab.form_fields.iter_mut().find(|f| f.id == id) {
+                field.field_type = if field.field_type == FormFieldType::Text {
+                    FormFieldType::File
+                } else {
+                    FormFieldType::Text
+                };
+                tab.modified = true;
+            }
+        }
+        RequestMsg::FormFieldPickFile(field_id) => {
             // The dialog is async: rows and tabs may change before the user
             // picks, so the result is addressed by ids, not by position.
-            let Some(field) = tab.form_fields.get(index) else {
+            if !tab.form_fields.iter().any(|f| f.id == field_id) {
                 return Task::none();
-            };
-            let (tab_id, field_id) = (tab.id.clone(), field.id.clone());
+            }
+            let tab_id = tab.id.clone();
             return Task::perform(
                 async move {
                     let file = rfd::AsyncFileDialog::new().set_title("Select file").pick_file().await?;
@@ -517,23 +545,27 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::CloseImportDialog => {
             state.import_dialog_open = false;
+            state.url_import.stop();
         }
         RequestMsg::ImportFromClipboard => {
+            let tab_id = tab.id.clone();
             state.import_dialog_open = false;
             state.importing = true;
             state.status_message = Some("Reading clipboard…".to_owned());
-            return iced::clipboard::read()
-                .map(|text| Message::Request(RequestMsg::ImportClipboardText(text)));
+            return iced::clipboard::read().map(move |text| {
+                Message::Request(RequestMsg::ImportClipboardText { tab_id: tab_id.clone(), text })
+            });
         }
-        RequestMsg::ImportClipboardText(text) => {
+        RequestMsg::ImportClipboardText { tab_id, text } => {
             let Some(text) = text else {
                 state.importing = false;
                 state.status_message = Some("Clipboard is empty.".to_owned());
                 return Task::none();
             };
-            return import_pasted_text(state, text);
+            return import_pasted_text(state, tab_id, text);
         }
         RequestMsg::ImportFromFile => {
+            let tab_id = tab.id.clone();
             state.import_dialog_open = false;
             state.importing = true;
             state.status_message = Some("Choose a file holding the command…".to_owned());
@@ -550,11 +582,11 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                         .map_err(|e| e.describe(&name, IMPORT_FILE_LIMIT));
                     Some((name, bytes))
                 },
-                |res| Message::Request(RequestMsg::ImportFileReady(res)),
+                move |file| Message::Request(RequestMsg::ImportFileReady { tab_id, file }),
             );
         }
-        RequestMsg::ImportFileReady(res) => {
-            let Some((name, bytes)) = res else {
+        RequestMsg::ImportFileReady { tab_id, file } => {
+            let Some((name, bytes)) = file else {
                 state.importing = false;
                 state.status_message = None;
                 return Task::none();
@@ -574,7 +606,7 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     if text.starts_with('\u{feff}') {
                         text.drain(..'\u{feff}'.len_utf8());
                     }
-                    return import_pasted_text(state, text);
+                    return import_pasted_text(state, tab_id, text);
                 }
                 Err(_) => {
                     state.importing = false;
@@ -643,57 +675,54 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             });
             tab.modified = true;
         }
-        RequestMsg::FormFieldRemoved(i) => {
-            if i < tab.form_fields.len() {
-                let id = tab.form_fields[i].id.clone();
+        RequestMsg::FormFieldRemoved(id) => {
+            if let Some(i) = tab.form_fields.iter().position(|f| f.id == id) {
                 tab.drop_form_expand(&id);
                 tab.form_fields.remove(i);
                 tab.modified = true;
             }
         }
-        RequestMsg::FormFieldKeyChanged(i, v) => {
-            if let Some(f) = tab.form_fields.get_mut(i) {
+        RequestMsg::FormFieldKeyChanged(id, v) => {
+            if let Some(f) = tab.form_fields.iter_mut().find(|f| f.id == id) {
                 f.key = v;
                 tab.modified = true;
             }
         }
-        RequestMsg::FormFieldValueChanged(i, v) => {
-            if let Some(f) = tab.form_fields.get_mut(i) {
+        RequestMsg::FormFieldValueChanged(id, v) => {
+            if let Some(f) = tab.form_fields.iter_mut().find(|f| f.id == id) {
                 f.value = v;
                 tab.modified = true;
             }
         }
-        RequestMsg::FormValueExpandToggled(i) => {
-            tab.toggle_form_expand(i);
+        RequestMsg::FormValueExpandToggled(id) => {
+            tab.toggle_form_expand(&id);
         }
-        RequestMsg::FormValuePagePrev(i) => {
-            tab.turn_form_page(i, false);
+        RequestMsg::FormValuePagePrev(id) => {
+            tab.turn_form_page(&id, false);
         }
-        RequestMsg::FormValuePageNext(i) => {
-            tab.turn_form_page(i, true);
+        RequestMsg::FormValuePageNext(id) => {
+            tab.turn_form_page(&id, true);
         }
-        RequestMsg::FormValueEdited(i, message) => {
-            let (task, _changed) = tab.update_form_viewer(i, &message);
-            return task.map(move |editor_message| {
-                Message::Request(RequestMsg::FormValueEdited(i, editor_message))
-            });
+        RequestMsg::FormValueEdited(id, message) => {
+            let (task, _changed) = tab.update_form_viewer(&id, &message);
+            return for_tab(&tab.id, task, move |m| RequestMsg::FormValueEdited(id.clone(), m));
         }
-        RequestMsg::FormValueCopy(i) => {
+        RequestMsg::FormValueCopy(id) => {
             let body = tab
                 .form_fields
-                .get(i)
+                .iter()
+                .find(|f| f.id == id)
                 .map(|f| f.value.clone())
                 .unwrap_or_default();
             state.status_message = Some("Copied!".to_owned());
             return iced::clipboard::write::<Message>(body);
         }
         RequestMsg::ApiKeyLocationChanged(v) => {
-            if let Ok(loc) = v.parse() {
-                if tab.api_key_location != loc {
+            if let Ok(loc) = v.parse()
+                && tab.api_key_location != loc {
                     tab.api_key_location = loc;
                     tab.modified = true;
                 }
-            }
         }
         RequestMsg::Abort => {
             tab.jobs.cancel(JobKind::Request);
@@ -737,17 +766,25 @@ fn toggle_comments(tab: &mut RequestTabState) -> Task<Message> {
 
 /// What an incoming message means for the undo history.
 enum EditClass {
-    /// Not an undoable field edit (navigation, sending, undo/redo itself, …).
+    /// Changes nothing a step restores (navigation, undo/redo itself, a
+    /// pick of what is already picked, a row already gone, …).
     Skip,
+    /// Ends a run of typing without recording: a send, a sub-tab switch, or
+    /// a paste about to land as a step of its own.
+    Break,
     /// A text edit; consecutive edits of the same kind collapse into one entry.
-    Coalesce(EditKind),
-    /// A structural edit (add/remove/toggle/import); always its own entry.
-    Discrete,
+    Coalesce(EditKind, Keeps),
+    /// A structural edit (add/remove/toggle/pick) or a paste; always its own entry.
+    Discrete(Keeps),
+    /// Body text changed in an editor with its own history. Recorded only
+    /// while a step would restore body text: undoing an import then reverts
+    /// the import alone.
+    BodyText,
 }
 
-/// Whether a URL-bar editor action mutates the text (for undo coalescing
-/// and the `UrlChanged` follow-up). Navigation, selection and focus never
-/// count — cursor moves must not mark the tab modified.
+/// Whether a URL-bar editor action mutates the text (for the `UrlChanged`
+/// follow-up). Navigation, selection and focus never count — cursor moves
+/// must not mark the tab modified.
 fn url_action_edits_content(action: &iced::widget::text_editor::Action) -> bool {
     use iced::widget::text_editor::{Action as UrlAction, Edit as UrlEdit};
     matches!(
@@ -765,63 +802,110 @@ fn url_action_edits_content(action: &iced::widget::text_editor::Action) -> bool 
 
 /// Record an undo checkpoint of the request fields *before* a mutating message is
 /// applied, coalescing runs of keystrokes in one field into a single entry.
-fn record_undo(tab: &mut RequestTabState, msg: &RequestMsg) {
-    match edit_class(msg) {
+/// Returns whether the message is a paste, which typing after it must not join.
+fn record_undo(tab: &mut RequestTabState, msg: &RequestMsg) -> bool {
+    match edit_class(tab, msg) {
         EditClass::Skip => {}
-        EditClass::Coalesce(kind) => {
+        EditClass::Break => tab.last_edit = None,
+        EditClass::Coalesce(kind, keeps) => {
             if tab.last_edit.as_ref() != Some(&kind) {
-                tab.push_undo();
+                tab.checkpoint(keeps);
                 tab.last_edit = Some(kind);
             }
         }
-        EditClass::Discrete => {
-            tab.push_undo();
+        EditClass::Discrete(keeps) => {
+            tab.checkpoint(keeps);
             tab.last_edit = None;
         }
+        EditClass::BodyText => {
+            if tab.last_edit != Some(EditKind::Body) {
+                if tab.history_restores_body() {
+                    tab.checkpoint(Keeps::Body);
+                }
+                tab.last_edit = Some(EditKind::Body);
+            }
+        }
     }
+    use iced::widget::text_editor::{Action, Edit};
+    matches!(msg, RequestMsg::Pasted(_) | RequestMsg::UrlEdited(Action::Edit(Edit::Paste(_))))
 }
 
-fn edit_class(msg: &RequestMsg) -> EditClass {
+/// Lands what was typed into a table's placeholder row in the row that made:
+/// the step that added the row also takes that typing and what follows it.
+fn type_into_added_row(state: &mut AppState, edit: RequestMsg) -> Task<Message> {
+    let tab = state.tabs.active_tab_mut();
+    if let EditClass::Coalesce(kind, _) = edit_class(tab, &edit) {
+        tab.last_edit = Some(kind);
+    }
+    handle(state, edit)
+}
+
+fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
+    use crate::domain::request::{ApiKeyLocation, AuthType, KeyValue};
+    use EditClass::{Break, Coalesce, Discrete, Skip};
     use EditKind as K;
     use RequestMsg as M;
-    use iced::widget::text_editor::{Action as UrlAction, Edit as UrlEdit};
+    use iced::widget::text_editor::{Action, Edit};
+    fn row<'a>(rows: &'a [KeyValue], id: &str) -> Option<&'a KeyValue> {
+        rows.iter().find(|r| r.id == id)
+    }
+    let typed = |now: &str, new: &str, kind: EditKind, keeps: Keeps| if now == new { Skip } else { Coalesce(kind, keeps) };
+    let field = |now: &str, new: &str, kind: EditKind| typed(now, new, kind, Keeps::Fields);
+    let picked = |changes: bool, keeps: Keeps| if changes { Discrete(keeps) } else { Skip };
+    let bulk = |open: bool, action: &Action, kind: EditKind| match action {
+        _ if !open => Skip,
+        Action::Edit(Edit::Paste(_)) => Discrete(Keeps::Fields),
+        action if action.is_edit() => Coalesce(kind, Keeps::Fields),
+        _ => Skip,
+    };
+    let form = |id: &str| tab.form_fields.iter().find(|f| f.id == id);
     match msg {
-        M::UrlChanged(_) => EditClass::Coalesce(K::Url),
-        // Routed to the importer, which checkpoints the tab itself.
-        M::UrlEdited(UrlAction::Edit(UrlEdit::Paste(text))) if paste_bypasses_url_bar(text) => {
-            EditClass::Skip
+        M::UrlChanged(v) => field(&tab.url, v, K::Url),
+        // The edit lands through `UrlChanged`; an imported command
+        // checkpoints itself.
+        M::UrlEdited(Action::Edit(Edit::Paste(_))) | M::Pasted(_) | M::Send | M::TabSelected(_) => Break,
+        M::MethodChanged(m) => picked(tab.method != *m, Keeps::Fields),
+        M::HeaderAdded | M::ParamAdded => Discrete(Keeps::Fields),
+        M::HeaderRemoved(id) | M::HeaderToggled(id) => picked(row(&tab.headers, id).is_some(), Keeps::Fields),
+        M::ParamRemoved(id) | M::ParamToggled(id) => picked(row(&tab.params, id).is_some(), Keeps::Fields),
+        M::HeaderKeyChanged(id, v) => row(&tab.headers, id).map_or(Skip, |r| field(&r.key, v, K::HeaderKey(id.clone()))),
+        M::HeaderValueChanged(id, v) => row(&tab.headers, id).map_or(Skip, |r| field(&r.value, v, K::HeaderValue(id.clone()))),
+        M::ParamKeyChanged(id, v) => row(&tab.params, id).map_or(Skip, |r| field(&r.key, v, K::ParamKey(id.clone()))),
+        M::ParamValueChanged(id, v) => row(&tab.params, id).map_or(Skip, |r| field(&r.value, v, K::ParamValue(id.clone()))),
+        M::HeadersBulkEdited(action) => bulk(tab.headers_bulk.is_some(), action, K::HeadersBulk),
+        M::ParamsBulkEdited(action) => bulk(tab.params_bulk.is_some(), action, K::ParamsBulk),
+        M::BearerTokenChanged(v) => field(&tab.bearer_token, v, K::Bearer),
+        M::BasicUserChanged(v) => field(&tab.basic_user, v, K::BasicUser),
+        M::BasicPassChanged(v) => field(&tab.basic_pass, v, K::BasicPass),
+        M::ApiKeyNameChanged(v) => field(&tab.api_key_name, v, K::ApiKeyName),
+        M::ApiKeyValueChanged(v) => field(&tab.api_key_value, v, K::ApiKeyValue),
+        M::CookieStringChanged(v) => field(&tab.cookie_string, v, K::Cookie),
+        M::JwtSecretChanged(v) => field(&tab.jwt_secret, v, K::JwtSecret),
+        M::JwtSubjectChanged(v) => field(&tab.jwt_subject, v, K::JwtSubject),
+        M::JwtAlgoChanged(v) => picked(tab.jwt_algo != *v, Keeps::Fields),
+        M::AuthTypeChanged(v) => picked(v.parse::<AuthType>().is_ok_and(|a| a != tab.auth_type), Keeps::Fields),
+        M::ApiKeyLocationChanged(v) => {
+            picked(v.parse::<ApiKeyLocation>().is_ok_and(|l| l != tab.api_key_location), Keeps::Fields)
         }
-        M::UrlEdited(action) if url_action_edits_content(action) => EditClass::Coalesce(K::Url),
-        M::HeaderKeyChanged(id, _) => EditClass::Coalesce(K::HeaderKey(id.clone())),
-        M::HeaderValueChanged(id, _) => EditClass::Coalesce(K::HeaderValue(id.clone())),
-        M::ParamKeyChanged(id, _) => EditClass::Coalesce(K::ParamKey(id.clone())),
-        M::ParamValueChanged(id, _) => EditClass::Coalesce(K::ParamValue(id.clone())),
-        M::HeadersBulkEdited(_) => EditClass::Coalesce(K::HeadersBulk),
-        M::ParamsBulkEdited(_) => EditClass::Coalesce(K::ParamsBulk),
-        M::BearerTokenChanged(_) => EditClass::Coalesce(K::Bearer),
-        M::BasicUserChanged(_) => EditClass::Coalesce(K::BasicUser),
-        M::BasicPassChanged(_) => EditClass::Coalesce(K::BasicPass),
-        M::ApiKeyNameChanged(_) => EditClass::Coalesce(K::ApiKeyName),
-        M::ApiKeyValueChanged(_) => EditClass::Coalesce(K::ApiKeyValue),
-        M::CookieStringChanged(_) => EditClass::Coalesce(K::Cookie),
-        M::JwtSecretChanged(_) => EditClass::Coalesce(K::JwtSecret),
-        M::JwtSubjectChanged(_) => EditClass::Coalesce(K::JwtSubject),
-        M::JwtAlgoChanged(_) => EditClass::Coalesce(K::JwtAlgo),
-        M::HeaderAdded
-        | M::HeaderRemoved(_)
-        | M::HeaderToggled(_)
-        | M::ParamAdded
-        | M::ParamRemoved(_)
-        | M::ParamToggled(_)
-        | M::HeadersBulkToggle
-        | M::ParamsBulkToggle
-        | M::MethodChanged(_)
-        | M::AuthTypeChanged(_)
-        | M::ApiKeyLocationChanged(_) => EditClass::Discrete,
-        // Imports checkpoint the tab they land in, body included (`import_into`):
-        // a parse that finished off-thread may target a background tab.
-        M::ImportCurl(_) | M::ImportHttpie(_) | M::ImportCommandParsed { .. } => EditClass::Skip,
-        _ => EditClass::Skip,
+        M::BodyTypeChanged(b) => picked(tab.body_type != *b, Keeps::Fields),
+        M::BodyEdited(m) | M::GraphQLVariablesEdited(m) if editor_message_edits_content(m) => EditClass::BodyText,
+        M::FormatBody => EditClass::BodyText,
+        M::CommentToggle
+            if tab.active_request_tab == crate::message::RequestTab::Body && tab.body_editor.has_keyboard_focus() =>
+        {
+            EditClass::BodyText
+        }
+        M::FormFieldAdded => Discrete(Keeps::Form),
+        M::FormFieldRemoved(id) | M::FormFieldTypeToggled(id) => picked(form(id).is_some(), Keeps::Form),
+        M::FormFieldKeyChanged(id, v) => form(id).map_or(Skip, |f| typed(&f.key, v, K::FormKey(id.clone()), Keeps::Form)),
+        M::FormFieldValueChanged(id, v) => form(id).map_or(Skip, |f| typed(&f.value, v, K::FormValue(id.clone()), Keeps::Form)),
+        M::FormValueEdited(id, iced_code_editor::Message::Paste(_)) => picked(form(id).is_some(), Keeps::Form),
+        M::FormValueEdited(id, m) if editor_message_edits_content(m) => {
+            form(id).map_or(Skip, |_| Coalesce(K::FormValue(id.clone()), Keeps::Form))
+        }
+        // Imports and picked files checkpoint the tab they land in
+        // (`import_into`, `attach_upload`): it may not be the active one.
+        _ => Skip,
     }
 }
 
@@ -855,8 +939,10 @@ fn toggle_js_comments(text: &str) -> String {
 }
 
 /// Parse a bulk-edit text block into key/value rows. One entry per line,
-/// `Key: Value` (params also accept `key=value`); a leading `#` disables the row.
-fn parse_bulk_kv(text: &str, allow_eq: bool) -> Vec<crate::domain::request::KeyValue> {
+/// `Key: Value` (params also accept `key=value`, and spell line breaks
+/// `%0A`/`%0D`); a leading `#` disables the row.
+fn parse_bulk_kv(text: &str, params: bool) -> Vec<crate::domain::request::KeyValue> {
+    let unescape = |s: &str| if params { unescape_line_breaks(s) } else { s.to_owned() };
     text.lines()
         .filter_map(|raw| {
             let line = raw.trim();
@@ -867,38 +953,79 @@ fn parse_bulk_kv(text: &str, allow_eq: bool) -> Vec<crate::domain::request::KeyV
                 Some(rest) => (false, rest.trim()),
                 None => (true, line),
             };
-            let sep = if allow_eq {
-                line.find(|c| c == ':' || c == '=')
+            let sep = if params {
+                line.find([':', '='])
             } else {
                 line.find(':')
             };
             let (key, value) = match sep {
-                Some(i) => (line[..i].trim().to_owned(), line[i + 1..].trim().to_owned()),
-                None => (line.to_owned(), String::new()),
+                Some(i) => (line[..i].trim(), line[i + 1..].trim()),
+                None => (line, ""),
             };
             if key.is_empty() {
                 return None;
             }
             Some(crate::domain::request::KeyValue {
                 id: uuid::Uuid::new_v4().to_string(),
-                key,
-                value,
+                key: unescape(key),
+                value: unescape(value),
                 enabled,
             })
         })
         .collect()
 }
 
-fn serialize_bulk_kv(items: &[crate::domain::request::KeyValue]) -> String {
+fn serialize_bulk_kv(items: &[crate::domain::request::KeyValue], params: bool) -> String {
+    let escape = |s: &str| if params { escape_line_breaks(s) } else { s.to_owned() };
     items
         .iter()
         .filter(|kv| !kv.key.is_empty() || !kv.value.is_empty())
         .map(|kv| {
             let prefix = if kv.enabled { "" } else { "# " };
-            format!("{prefix}{}: {}", kv.key, kv.value)
+            format!("{prefix}{}: {}", escape(&kv.key), escape(&kv.value))
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `s` for one line of the params bulk text: a query value can decode to a
+/// line break, which would split its row in two. A `%` that would read as
+/// an escape is written `%25`.
+fn escape_line_breaks(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for (i, c) in s.char_indices() {
+        match c {
+            '\n' => out.push_str("%0A"),
+            '\r' => out.push_str("%0D"),
+            '%' if line_escape(&s[i..]).is_some() => out.push_str("%25"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescape_line_breaks(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let (c, len) = line_escape(rest).map_or(('%', 1), |c| (c, 3));
+        out.push(c);
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character the bulk-text escape at the start of `s` stands for.
+fn line_escape(s: &str) -> Option<char> {
+    match s.get(..3)?.to_ascii_uppercase().as_str() {
+        "%0A" => Some('\n'),
+        "%0D" => Some('\r'),
+        "%25" => Some('%'),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1380,8 +1507,8 @@ mod command_import_tests {
         let _ = handle(&mut state, RequestMsg::FormFieldAdded);
         let _ = handle(&mut state, RequestMsg::FormFieldAdded);
         let tab = state.tabs.active_tab();
-        let (tab_id, second) = (tab.id.clone(), tab.form_fields[1].id.clone());
-        let _ = handle(&mut state, RequestMsg::FormFieldRemoved(0));
+        let (tab_id, first, second) = (tab.id.clone(), tab.form_fields[0].id.clone(), tab.form_fields[1].id.clone());
+        let _ = handle(&mut state, RequestMsg::FormFieldRemoved(first));
 
         let file = Ok(PickedFile { name: "notes.txt".into(), base64: STANDARD.encode(b"hi") });
         let _ = handle(
@@ -1424,7 +1551,8 @@ mod command_import_tests {
     fn a_command_file_with_a_byte_order_mark_imports() {
         let (_dir, mut state) = app();
         let bytes = "\u{feff}curl https://bom.example/a".as_bytes().to_vec();
-        let task = handle(&mut state, RequestMsg::ImportFileReady(Some(("cmd.txt".into(), Ok(bytes)))));
+        let tab_id = state.tabs.active_tab().id.clone();
+        let task = handle(&mut state, RequestMsg::ImportFileReady { tab_id, file: Some(("cmd.txt".into(), Ok(bytes))) });
         crate::app::settle(&mut state, task);
         assert_eq!(state.tabs.active_tab().url, "https://bom.example/a", "{:?}", state.status_message);
     }
@@ -1433,6 +1561,41 @@ mod command_import_tests {
 #[cfg(test)]
 mod undo_tests {
     use super::*;
+    use crate::domain::request::KeyValue;
+    use iced_code_editor::Message as EditorMessage;
+
+    /// Bind as `let (_dir, state)` so the state drops before its directory.
+    fn app() -> (crate::test_support::TempDir, AppState) {
+        let dir = crate::test_support::TempDir::new("undo");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        (dir, state)
+    }
+
+    fn send(state: &mut AppState, msg: RequestMsg) {
+        let _ = handle(state, msg);
+    }
+
+    /// Makes the active tab show a request saved in a collection.
+    fn saved_tab(state: &mut AppState, url: &str) {
+        use crate::domain::collection::{Collection, SavedRequest};
+        let collection = Collection::new("c".into());
+        let mut saved = SavedRequest::new_in(collection.id.clone(), "r".into());
+        saved.url = url.into();
+        saved.params = sync_params_from_url(url, &[]);
+        state.requests.entry(collection.id.clone()).or_default().push(saved.clone());
+        state.collections.push(collection);
+        state.tabs.open_request(&saved);
+    }
+
+    fn row(id: &str) -> KeyValue {
+        KeyValue { id: id.into(), ..KeyValue::new_empty() }
+    }
+
+    /// Gives `editor` the keyboard, as a click into it would.
+    fn focus(editor: &mut iced_code_editor::CodeEditor) {
+        editor.request_focus();
+        let _ = editor.update(&EditorMessage::CanvasFocusGained);
+    }
 
     /// Bulk edit shows its own text, which becomes the rows again when it
     /// closes; undo and redo must change that text too.
@@ -1507,6 +1670,7 @@ mod undo_tests {
     #[test]
     fn coalesces_a_run_in_one_field() {
         let mut tab = RequestTabState::new();
+        tab.headers.push(row("h"));
         record_undo(&mut tab, &RequestMsg::HeaderValueChanged("h".into(), "a".into()));
         record_undo(&mut tab, &RequestMsg::HeaderValueChanged("h".into(), "ab".into()));
         assert_eq!(tab.undo.len(), 1, "same field keystrokes collapse");
@@ -1518,10 +1682,287 @@ mod undo_tests {
     #[test]
     fn structural_edits_each_get_an_entry() {
         let mut tab = RequestTabState::new();
+        tab.params.push(row("p"));
         record_undo(&mut tab, &RequestMsg::HeaderAdded);
         record_undo(&mut tab, &RequestMsg::HeaderAdded);
         record_undo(&mut tab, &RequestMsg::ParamRemoved("p".into()));
         assert_eq!(tab.undo.len(), 3);
+        record_undo(&mut tab, &RequestMsg::ParamRemoved("gone".into()));
+        assert_eq!(tab.undo.len(), 3, "a row already removed changes nothing");
+    }
+
+    /// Picking what is already picked, or acting on a row already gone,
+    /// is no step: it must not clear what redo would bring back either.
+    #[test]
+    fn edits_that_change_nothing_record_nothing() {
+        use crate::domain::request::HttpMethod;
+        let mut tab = RequestTabState::new();
+        tab.redo.push(tab.edit_snapshot(Keeps::Fields));
+        for msg in [
+            RequestMsg::MethodChanged(HttpMethod::Get),
+            RequestMsg::AuthTypeChanged("none".into()),
+            RequestMsg::ApiKeyLocationChanged("header".into()),
+            RequestMsg::JwtAlgoChanged("HS256".into()),
+            RequestMsg::BodyTypeChanged(BodyType::None),
+            RequestMsg::HeaderRemoved("gone".into()),
+            RequestMsg::HeaderToggled("gone".into()),
+            RequestMsg::HeaderKeyChanged("gone".into(), "x".into()),
+            RequestMsg::ParamToggled("gone".into()),
+            RequestMsg::FormFieldRemoved("gone".into()),
+            RequestMsg::FormFieldKeyChanged("gone".into(), "x".into()),
+            RequestMsg::HeadersBulkToggle,
+            RequestMsg::ParamsBulkToggle,
+            RequestMsg::UrlChanged(String::new()),
+        ] {
+            record_undo(&mut tab, &msg);
+            assert!(tab.undo.is_empty(), "{msg:?} recorded a step");
+        }
+        assert_eq!(tab.redo.len(), 1);
+
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::JwtAlgoChanged("HS256".into()));
+        assert!(!state.tabs.active_tab().modified, "picking the algorithm in use edits nothing");
+    }
+
+    /// Moving the cursor, selecting or clicking in a bulk editor edits
+    /// nothing, and neither does opening and closing it: rows keep their
+    /// ids, a value without a key survives, the tab stays unmodified.
+    #[test]
+    fn a_bulk_editor_opened_and_closed_unedited_changes_nothing() {
+        use iced::widget::text_editor::{Action, Motion};
+        let (_dir, mut state) = app();
+        let tab = state.tabs.active_tab_mut();
+        tab.headers.push(KeyValue { value: "keyless".into(), ..row("h") });
+        tab.set_url("https://x.io/?b=2&a=1".into());
+        tab.params = sync_params_from_url(&tab.url, &[]);
+        let (headers, params, url) = (tab.headers.clone(), tab.params.clone(), tab.url.clone());
+        for (toggle, edited) in [
+            (RequestMsg::HeadersBulkToggle, RequestMsg::HeadersBulkEdited as fn(Action) -> RequestMsg),
+            (RequestMsg::ParamsBulkToggle, RequestMsg::ParamsBulkEdited),
+        ] {
+            send(&mut state, toggle.clone());
+            for action in [Action::Move(Motion::Right), Action::SelectAll, Action::Move(Motion::DocumentEnd)] {
+                send(&mut state, edited(action));
+            }
+            send(&mut state, toggle);
+        }
+        let tab = state.tabs.active_tab();
+        assert_eq!((&tab.headers, &tab.params, &tab.url), (&headers, &params, &url));
+        assert!(!tab.modified);
+        assert!(tab.undo.is_empty());
+    }
+
+    #[test]
+    fn a_send_or_a_sub_tab_switch_ends_a_run_of_typing() {
+        let mut tab = RequestTabState::new();
+        for (url, end) in [("a", RequestMsg::Send), ("ab", RequestMsg::TabSelected(crate::message::RequestTab::Headers))] {
+            record_undo(&mut tab, &RequestMsg::UrlChanged(url.into()));
+            tab.url = url.into();
+            record_undo(&mut tab, &end);
+        }
+        record_undo(&mut tab, &RequestMsg::UrlChanged("abc".into()));
+        assert_eq!(tab.undo.len(), 3);
+    }
+
+    #[test]
+    fn typing_after_a_save_is_a_step_of_its_own() {
+        let (_dir, mut state) = app();
+        saved_tab(&mut state, "https://x.io");
+        send(&mut state, RequestMsg::UrlChanged("https://x.io/a".into()));
+        send(&mut state, RequestMsg::SaveRequest);
+        assert!(!state.tabs.active_tab().modified);
+        send(&mut state, RequestMsg::UrlChanged("https://x.io/ab".into()));
+        send(&mut state, RequestMsg::Undo);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.url, "https://x.io/a", "undo stops where the save was");
+        assert!(!tab.modified, "back to what was saved");
+    }
+
+    #[test]
+    fn a_paste_is_a_step_of_its_own() {
+        use iced::widget::text_editor::{Action, Edit};
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().headers.push(row("h"));
+        for value in ["a", "a-pasted", "a-pastedb"] {
+            let edit = RequestMsg::HeaderKeyChanged("h".into(), value.into());
+            send(&mut state, if value == "a-pasted" { RequestMsg::Pasted(Box::new(edit)) } else { edit });
+        }
+        assert_eq!(state.tabs.active_tab().undo.len(), 3, "typing, the paste, typing");
+        for action in [Edit::Insert('x'), Edit::Paste(Arc::new("yz".into())), Edit::Insert('w')] {
+            send(&mut state, RequestMsg::UrlEdited(Action::Edit(action)));
+        }
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.url, "xyzw");
+        assert_eq!(tab.undo.len(), 6, "the URL bar paste is one step too");
+    }
+
+    #[test]
+    fn typing_into_the_placeholder_row_is_one_step() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::HeaderAppended(crate::message::KvField::Key, "a".into()));
+        let id = state.tabs.active_tab().headers[0].id.clone();
+        send(&mut state, RequestMsg::HeaderKeyChanged(id, "ab".into()));
+        assert_eq!(state.tabs.active_tab().undo.len(), 1);
+        send(&mut state, RequestMsg::Undo);
+        assert!(state.tabs.active_tab().headers.is_empty(), "one undo takes the row and its typing");
+    }
+
+    #[test]
+    fn body_type_and_form_edits_are_undone_one_step_at_a_time() {
+        let (_dir, mut state) = app();
+        let tab_id = state.tabs.active_tab().id.clone();
+        send(&mut state, RequestMsg::BodyTypeChanged(BodyType::FormData));
+        send(&mut state, RequestMsg::FormFieldAdded);
+        let id = state.tabs.active_tab().form_fields[0].id.clone();
+        send(&mut state, RequestMsg::FormFieldKeyChanged(id.clone(), "a".into()));
+        send(&mut state, RequestMsg::FormFieldKeyChanged(id.clone(), "ab".into()));
+        send(&mut state, RequestMsg::FormFieldValueChanged(id.clone(), "1".into()));
+        send(&mut state, RequestMsg::FormFieldTypeToggled(id.clone()));
+        let file = Ok(PickedFile { name: "a.txt".into(), base64: "aGk=".into() });
+        send(&mut state, RequestMsg::FormFieldFilePicked { tab_id, field_id: id, pasted_path: None, file });
+        send(&mut state, RequestMsg::FormFieldAdded);
+        let added = state.tabs.active_tab().form_fields[1].id.clone();
+        send(&mut state, RequestMsg::FormFieldRemoved(added));
+
+        let field = |state: &AppState| state.tabs.active_tab().form_fields.first().cloned();
+        let mut undo = |check: &dyn Fn(&AppState) -> bool, what: &str| {
+            send(&mut state, RequestMsg::Undo);
+            assert!(check(&state), "undo brought back {what}");
+        };
+        undo(&|s| s.tabs.active_tab().form_fields.len() == 2, "the removed row");
+        undo(&|s| s.tabs.active_tab().form_fields.len() == 1, "one row");
+        undo(&|s| field(s).is_some_and(|f| f.file_name.is_none()), "no file");
+        undo(&|s| field(s).is_some_and(|f| f.field_type == crate::domain::request::FormFieldType::Text), "a text row");
+        undo(&|s| field(s).is_some_and(|f| f.value.is_empty() && f.key == "ab"), "the typed key alone");
+        undo(&|s| field(s).is_some_and(|f| f.key.is_empty()), "an empty key");
+        undo(&|s| s.tabs.active_tab().form_fields.is_empty(), "no rows");
+        undo(&|s| s.tabs.active_tab().body_type == BodyType::None, "no body");
+        assert!(state.tabs.active_tab().is_pristine());
+    }
+
+    #[test]
+    fn an_edit_in_an_expanded_form_value_is_undoable() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::FormFieldAdded);
+        let id = state.tabs.active_tab().form_fields[0].id.clone();
+        send(&mut state, RequestMsg::FormFieldValueChanged(id.clone(), "line\nvalue".into()));
+        send(&mut state, RequestMsg::FormValueExpandToggled(id.clone()));
+        send(&mut state, RequestMsg::FormValueEdited(id.clone(), EditorMessage::SelectAll));
+        send(&mut state, RequestMsg::FormValueEdited(id, EditorMessage::Paste("edited".into())));
+        assert_eq!(state.tabs.active_tab().form_fields[0].value, "edited");
+        send(&mut state, RequestMsg::Undo);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.form_fields[0].value, "line\nvalue");
+        let viewer = &tab.form_viewers[&tab.form_fields[0].id];
+        assert_eq!(viewer.editor().content(), "line\nvalue", "the open editor shows the restored value");
+    }
+
+    /// Body typed after an import is a step of its own: undoing the import
+    /// never takes it along, so it can't be lost to the next edit.
+    #[test]
+    fn body_typed_after_an_import_is_undone_before_the_import() {
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().reset_body_editor("old");
+        send(&mut state, RequestMsg::ImportCurl("curl https://new.io -d 'imported'".into()));
+        send(&mut state, RequestMsg::BodyEdited(EditorMessage::SelectAll));
+        send(&mut state, RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())));
+        let body = |state: &AppState| state.tabs.active_tab().body_editor.content();
+
+        send(&mut state, RequestMsg::Undo);
+        assert_eq!(body(&state), "imported", "the typing goes first");
+        assert_eq!(state.tabs.active_tab().url, "https://new.io");
+        send(&mut state, RequestMsg::Undo);
+        assert_eq!(body(&state), "old");
+        send(&mut state, RequestMsg::Redo);
+        send(&mut state, RequestMsg::Redo);
+        assert_eq!(body(&state), "typed");
+    }
+
+    #[test]
+    fn steps_that_would_change_nothing_are_skipped() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::UrlChanged("a".into()));
+        send(&mut state, RequestMsg::TabSelected(crate::message::RequestTab::Headers));
+        send(&mut state, RequestMsg::UrlChanged("ab".into()));
+        send(&mut state, RequestMsg::UrlChanged("a".into()));
+        send(&mut state, RequestMsg::Undo);
+        assert!(state.tabs.active_tab().url.is_empty(), "one undo, one visible change");
+    }
+
+    #[test]
+    fn undoing_back_to_what_was_saved_clears_modified() {
+        let (_dir, mut state) = app();
+        saved_tab(&mut state, "https://x.io/users?page=1&q=a");
+        send(&mut state, RequestMsg::UrlChanged("https://x.io/users?page=2&q=a".into()));
+        assert!(state.tabs.active_tab().modified);
+        send(&mut state, RequestMsg::Undo);
+        assert!(!state.tabs.active_tab().modified, "params rebuilt on open still match the saved ones");
+        send(&mut state, RequestMsg::Redo);
+        assert!(state.tabs.active_tab().modified);
+
+        send(&mut state, RequestMsg::Undo);
+        send(&mut state, RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())));
+        send(&mut state, RequestMsg::HeaderAdded);
+        send(&mut state, RequestMsg::Undo);
+        assert!(state.tabs.active_tab().modified, "the body still differs");
+    }
+
+    #[test]
+    fn undoing_every_edit_of_a_new_tab_leaves_it_pristine() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::UrlChanged("https://x.io".into()));
+        send(&mut state, RequestMsg::MethodChanged(crate::domain::request::HttpMethod::Post));
+        send(&mut state, RequestMsg::Undo);
+        send(&mut state, RequestMsg::Undo);
+        assert!(state.tabs.active_tab().is_pristine());
+    }
+
+    /// With the body editor focused but holding no history of its own (an
+    /// import just rebuilt it), undo goes to the request and takes the
+    /// import back; once the editor has history, undo is the editor's.
+    #[test]
+    fn undo_in_a_body_editor_rebuilt_by_an_import_undoes_the_import() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::ImportCurl("curl https://new.io -d 'imported'".into()));
+        let tab = state.tabs.active_tab_mut();
+        assert_eq!(tab.active_request_tab, crate::message::RequestTab::Body);
+        focus(&mut tab.body_editor);
+        assert!(!state.code_editor_keeps_history_key(false), "the request undoes the import");
+        assert!(state.code_editor_keeps_history_key(true), "nothing to redo: the editor keeps the key");
+
+        send(&mut state, RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())));
+        focus(&mut state.tabs.active_tab_mut().body_editor);
+        assert!(state.code_editor_keeps_history_key(false), "the editor undoes its own typing");
+    }
+
+    /// A format too large to paste through the editor rebuilds it behind a
+    /// request step, as an import does: undo in the body takes it back.
+    #[test]
+    fn undo_in_a_body_editor_rebuilt_by_a_large_format_undoes_the_format() {
+        let (_dir, mut state) = app();
+        let tab = state.tabs.active_tab_mut();
+        tab.active_request_tab = crate::message::RequestTab::Body;
+        tab.reset_body_editor("{}");
+        let _ = tab.replace_body_text(format!("{{}}{}", " ".repeat(crate::consts::BODY_PASTE_LIMIT)));
+        focus(&mut tab.body_editor);
+        assert!(!state.code_editor_keeps_history_key(false));
+        send(&mut state, RequestMsg::Undo);
+        assert_eq!(state.tabs.active_tab().body_editor.content(), "{}");
+    }
+
+    #[test]
+    fn an_expanded_form_value_keeps_undo_for_itself() {
+        let (_dir, mut state) = app();
+        send(&mut state, RequestMsg::BodyTypeChanged(BodyType::FormData));
+        send(&mut state, RequestMsg::FormFieldAdded);
+        let id = state.tabs.active_tab().form_fields[0].id.clone();
+        send(&mut state, RequestMsg::FormValueExpandToggled(id.clone()));
+        let tab = state.tabs.active_tab_mut();
+        tab.active_request_tab = crate::message::RequestTab::Body;
+        tab.form_viewers[&id].editor().request_focus();
+        let _ = tab.update_form_viewer(&id, &EditorMessage::CanvasFocusGained);
+        assert!(state.any_visible_code_editor_focused());
+        assert!(state.code_editor_keeps_history_key(false));
     }
 
     #[test]
@@ -1577,13 +2018,14 @@ fn import_into(
     parsed: curl::ParsedCurl,
     cmd_len: usize,
 ) -> (String, Task<Message>) {
-    tab.push_body_undo();
+    tab.checkpoint(Keeps::Body);
     tab.last_edit = None;
     if parsed.url.is_some() || parsed.body.is_some() {
         // The command replaces the body a running format started from.
         tab.jobs.cancel(JobKind::Format);
     }
     let Applied { notes, uploads } = apply_parsed_command(tab, parsed, cmd_len);
+    show_rows_in_bulk_editors(tab);
     (import_status(&notes), read_uploads(&tab.id, uploads))
 }
 
@@ -1610,9 +2052,10 @@ async fn parse_off_thread(
     }
 }
 
-/// Apply command text obtained without a text widget (clipboard/file import).
-/// Unrecognized text is reported, never stored: only commands produce tabs.
-fn import_pasted_text(state: &mut AppState, text: String) -> Task<Message> {
+/// Apply command text obtained without a text widget (clipboard/file import)
+/// to tab `tab_id`. Unrecognized text is reported, never stored: only
+/// commands produce tabs.
+fn import_pasted_text(state: &mut AppState, tab_id: String, text: String) -> Task<Message> {
     let parse: fn(&str) -> curl::ParsedCurl = match classify_pasted_command(&text) {
         PastedCommand::Curl => curl::parse,
         PastedCommand::Httpie => httpie::parse,
@@ -1624,7 +2067,7 @@ fn import_pasted_text(state: &mut AppState, text: String) -> Task<Message> {
         }
     };
     state.status_message = Some(format!("Parsing {} command…", human_size(text.len())));
-    parse_command_off_thread(state.tabs.active_tab().id.clone(), text, parse)
+    parse_command_off_thread(tab_id, text, parse)
 }
 
 /// Read a file for upload. Uploads live in the request itself (and so in
@@ -1665,7 +2108,12 @@ fn attach_upload(
     file: Result<PickedFile, String>,
 ) {
     let Some(tab) = state.tabs.get_mut(tab_id) else { return };
-    let Some(field) = tab.form_fields.iter_mut().find(|f| f.id == field_id) else { return };
+    let Some(index) = tab.form_fields.iter().position(|f| f.id == field_id) else { return };
+    if file.is_ok() && pasted_path.is_none() {
+        tab.checkpoint(Keeps::Form);
+        tab.last_edit = None;
+    }
+    let field = &mut tab.form_fields[index];
     let note = match (file, pasted_path) {
         (Ok(file), None) => {
             field.mime_type = guess_mime(&file.name);
@@ -2047,6 +2495,20 @@ mod close_tab_tests {
     }
 
     #[test]
+    fn a_tab_with_unsaved_edits_still_asks_before_closing_after_a_restart() {
+        let dir = TempDir::new("close-after-restart");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let edit = Message::Request(RequestMsg::UrlChanged("https://typed.test".into()));
+        let _ = crate::app::update::update(&mut state, edit);
+        crate::app::session::save_before_exit(&mut state);
+        drop(state);
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(state.tabs.active_tab().modified, "a git pull must not reload over it either");
+        let _ = handle(&mut state, RequestMsg::CloseCurrentTab);
+        assert!(state.close_confirm_tab.is_some());
+    }
+
+    #[test]
     fn a_double_click_on_close_closes_one_tab() {
         let dir = TempDir::new("close-twice");
         let (mut state, before) = three_tabs(&dir);
@@ -2146,6 +2608,31 @@ mod stale_row_tests {
         let untouched = |r: &crate::domain::request::KeyValue| r.enabled && r.key.is_empty() && r.value.is_empty();
         assert!(untouched(&tab.headers[0]) && untouched(&tab.params[0]), "the next row was left alone");
     }
+
+    #[test]
+    fn a_message_for_a_removed_form_row_never_lands_on_another() {
+        use crate::domain::request::FormFieldType;
+        let dir = TempDir::new("stale-form-rows");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        for _ in 0..2 {
+            let _ = handle(&mut state, RequestMsg::FormFieldAdded);
+        }
+        let first = state.tabs.active_tab().form_fields[0].id.clone();
+        for _ in 0..2 {
+            let _ = handle(&mut state, RequestMsg::FormFieldRemoved(first.clone()));
+        }
+        for msg in [
+            RequestMsg::FormFieldKeyChanged(first.clone(), "k".into()),
+            RequestMsg::FormFieldValueChanged(first.clone(), "v".into()),
+            RequestMsg::FormFieldTypeToggled(first),
+        ] {
+            let _ = handle(&mut state, msg);
+        }
+        let fields = &state.tabs.active_tab().form_fields;
+        assert_eq!(fields.len(), 1, "the double remove took one row");
+        let next = &fields[0];
+        assert!(next.key.is_empty() && next.value.is_empty() && next.field_type == FormFieldType::Text);
+    }
 }
 
 #[cfg(test)]
@@ -2189,5 +2676,183 @@ mod append_tests {
         assert_eq!(tab.headers.len(), 1);
         assert_eq!(tab.headers[0].value, "xyz");
         assert!(tab.url.ends_with("?abc"), "the URL follows: {}", tab.url);
+    }
+}
+
+#[cfg(test)]
+mod tab_routing_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    /// The messages `task` ends with, as the runtime would deliver them with
+    /// `clipboard` on the clipboard.
+    fn with_clipboard(task: Task<Message>, clipboard: &str) -> Vec<Message> {
+        use futures_util::StreamExt;
+        use iced_runtime::{Action, clipboard::Action as Clipboard};
+        let Some(stream) = iced_runtime::task::into_stream(task) else { return Vec::new() };
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            stream
+                .filter_map(|action| async move {
+                    match action {
+                        Action::Output(message) => Some(message),
+                        Action::Clipboard(Clipboard::Read { channel, .. }) => {
+                            let _ = channel.send(Some(clipboard.to_owned()));
+                            None
+                        }
+                        _ => None,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    fn deliver(state: &mut AppState, messages: Vec<Message>) {
+        for message in messages {
+            let next = crate::app::update::update(state, message);
+            crate::app::settle(state, next);
+        }
+    }
+
+    #[test]
+    fn a_clipboard_import_lands_in_the_tab_it_was_asked_from() {
+        let dir = TempDir::new("import-clipboard-tab");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let read = handle(&mut state, RequestMsg::ImportFromClipboard);
+        state.tabs.new_tab();
+        deliver(&mut state, with_clipboard(read, "curl https://imported.test/a"));
+        assert_eq!(state.tabs.tabs[0].url, "https://imported.test/a");
+        assert!(state.tabs.active_tab().url.is_empty());
+    }
+
+    #[test]
+    fn a_file_import_lands_in_the_tab_it_was_asked_from_or_nowhere() {
+        let dir = TempDir::new("import-file-tab");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let origin = state.tabs.active_tab().id.clone();
+        state.tabs.new_tab();
+        let ready = |tab_id: &str| RequestMsg::ImportFileReady {
+            tab_id: tab_id.to_owned(),
+            file: Some(("cmd.sh".into(), Ok(b"curl https://file.test".to_vec()))),
+        };
+        let parse = handle(&mut state, ready(&origin));
+        crate::app::settle(&mut state, parse);
+        assert_eq!(state.tabs.tabs[0].url, "https://file.test");
+        assert!(state.tabs.active_tab().url.is_empty());
+
+        state.tabs.close(&origin);
+        let parse = handle(&mut state, ready(&origin));
+        crate::app::settle(&mut state, parse);
+        assert!(state.tabs.active_tab().url.is_empty(), "a closed tab's import lands nowhere");
+    }
+
+    fn ctrl_v() -> iced_code_editor::Message {
+        iced_code_editor::Message::Paste(String::new())
+    }
+
+    #[test]
+    fn a_paste_lands_in_the_tab_it_was_made_in_after_a_switch() {
+        type Editor = (fn(iced_code_editor::Message) -> RequestMsg, fn(&RequestTabState) -> String);
+        let editors: [Editor; 4] = [
+            (RequestMsg::BodyEdited, |t| t.body_editor.content()),
+            (RequestMsg::GraphQLVariablesEdited, |t| t.graphql_variables_editor.content()),
+            (RequestMsg::PreRequestScriptEdited, |t| t.pre_request_editor.content()),
+            (RequestMsg::TestScriptEdited, |t| t.test_editor.content()),
+        ];
+        let dir = TempDir::new("paste-tab");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.new_tab();
+        for (edited, text) in editors {
+            state.tabs.switch_to(0);
+            let read = handle(&mut state, edited(ctrl_v()));
+            state.tabs.switch_to(1);
+            deliver(&mut state, with_clipboard(read, "pasted"));
+            assert_eq!(text(&state.tabs.tabs[0]), "pasted");
+            assert!(!text(&state.tabs.tabs[1]).contains("pasted"));
+        }
+    }
+
+    #[test]
+    fn a_paste_into_an_expanded_form_value_lands_in_its_tab() {
+        let dir = TempDir::new("paste-form-tab");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let _ = handle(&mut state, RequestMsg::FormFieldAdded);
+        let id = state.tabs.active_tab().form_fields[0].id.clone();
+        let _ = handle(&mut state, RequestMsg::FormFieldValueChanged(id.clone(), "line 1\nline 2".into()));
+        let _ = handle(&mut state, RequestMsg::FormValueExpandToggled(id.clone()));
+        let read = handle(&mut state, RequestMsg::FormValueEdited(id, ctrl_v()));
+        state.tabs.new_tab();
+        deliver(&mut state, with_clipboard(read, "pasted"));
+        assert!(state.tabs.tabs[0].form_fields[0].value.contains("pasted"));
+    }
+}
+
+#[cfg(test)]
+mod bulk_edit_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use iced::widget::text_editor::{Action, Edit, Motion};
+
+    #[test]
+    fn params_bulk_edit_keeps_a_value_holding_a_line_break() {
+        let dir = TempDir::new("bulk-line-break");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let url = "https://x.test/?q=a%0Ab&flag";
+        let _ = handle(&mut state, RequestMsg::UrlChanged(url.into()));
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        assert_eq!(state.tabs.active_tab().url, url, "opening and closing changes nothing");
+
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        for action in [Action::Move(Motion::DocumentEnd), Action::Edit(Edit::Insert('1'))] {
+            let _ = handle(&mut state, RequestMsg::ParamsBulkEdited(action));
+        }
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        assert_eq!(state.tabs.active_tab().url, "https://x.test/?q=a%0Ab&flag=1", "an edit on another line");
+    }
+
+    fn bulk_text(bulk: &Option<iced::widget::text_editor::Content>) -> String {
+        bulk.as_ref().map(iced::widget::text_editor::Content::text).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_url_edit_shows_in_an_open_params_bulk_editor() {
+        let dir = TempDir::new("bulk-url-edit");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let _ = handle(&mut state, RequestMsg::UrlChanged("https://x.test/?q=a".into()));
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        let _ = handle(&mut state, RequestMsg::UrlChanged("https://x.test/?q=a&page=2".into()));
+        assert_eq!(bulk_text(&state.tabs.active_tab().params_bulk), "q: a\npage: 2");
+        let _ = handle(&mut state, RequestMsg::ParamsBulkEdited(Action::Move(Motion::DocumentEnd)));
+        let _ = handle(&mut state, RequestMsg::ParamsBulkEdited(Action::Edit(Edit::Insert('0'))));
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        assert_eq!(state.tabs.active_tab().url, "https://x.test/?q=a&page=20");
+    }
+
+    #[test]
+    fn a_pasted_command_shows_in_open_bulk_editors() {
+        let dir = TempDir::new("bulk-import");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let _ = handle(&mut state, RequestMsg::HeaderAdded);
+        let id = state.tabs.active_tab().headers[0].id.clone();
+        let _ = handle(&mut state, RequestMsg::HeaderKeyChanged(id, "X-Old".into()));
+        let _ = handle(&mut state, RequestMsg::HeadersBulkToggle);
+        let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
+        let _ = handle(&mut state, RequestMsg::ImportCurl("curl 'https://y.test/?a=1' -H 'X-New: 1'".into()));
+        let tab = state.tabs.active_tab();
+        assert_eq!((bulk_text(&tab.headers_bulk).as_str(), bulk_text(&tab.params_bulk).as_str()), ("X-New: 1", "a: 1"));
+        let _ = handle(&mut state, RequestMsg::HeadersBulkEdited(Action::Move(Motion::DocumentEnd)));
+        let _ = handle(&mut state, RequestMsg::HeadersBulkEdited(Action::Edit(Edit::Insert('0'))));
+        let _ = handle(&mut state, RequestMsg::HeadersBulkToggle);
+        let headers: Vec<_> = state.tabs.active_tab().headers.iter().map(|h| (h.key.as_str(), h.value.as_str())).collect();
+        assert_eq!(headers, [("X-New", "10")]);
+    }
+
+    #[test]
+    fn line_break_escapes_round_trip() {
+        assert_eq!(escape_line_breaks("a\r\nb"), "a%0D%0Ab");
+        assert_eq!(escape_line_breaks("100% %41"), "100% %41");
+        for s in ["a\nb", "%0A", "%250a", "%%0D", "50%2", "%25\n", "é%"] {
+            assert_eq!(unescape_line_breaks(&escape_line_breaks(s)), s);
+        }
     }
 }

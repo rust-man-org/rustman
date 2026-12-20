@@ -20,6 +20,12 @@ pub const MAX_SEARCH_MATCHES: usize = 50_000;
 /// `URL_GUARD_LEN` for what that costs); no real search needs more.
 pub const MAX_SEARCH_QUERY_BYTES: usize = 1024;
 
+/// Bodies up to this size are searched on every keystroke. A larger one is
+/// searched once typing pauses for [`SEARCH_SETTLE`]: scanning 10 MB takes
+/// longer than a frame, and per keystroke it made typing in the field lag.
+pub const SEARCH_AS_YOU_TYPE_BYTES: usize = 1024 * 1024;
+pub const SEARCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// Every non-overlapping occurrence of `query` in `text`, as ascending byte
 /// ranges, plus whether the scan stopped at `cap` with more matches left.
 ///
@@ -310,7 +316,7 @@ fn group_thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -341,6 +347,10 @@ pub struct BodySearch {
     /// page editor learns its real viewport size only on its first layout,
     /// so the reveal is repeated then to land the match properly in view.
     pub reveal_pending: Option<std::time::Instant>,
+    /// The number of a query edit not scanned yet (see [`Self::defer_query`]).
+    /// `matches` still belong to the query before it.
+    pub unscanned: Option<u64>,
+    edits: u64,
 }
 
 impl BodySearch {
@@ -361,13 +371,24 @@ impl BodySearch {
         self.open = false;
         self.matches = Vec::new();
         self.capped = false;
+        self.unscanned = None;
         self.forget_position();
     }
 
     /// Replace the query (clamped to [`MAX_SEARCH_QUERY_BYTES`]) and rescan.
     pub fn set_query(&mut self, text: &str, query: &str) {
-        self.query = head_capped(query, MAX_SEARCH_QUERY_BYTES).to_owned();
+        self.defer_query(query);
         self.rescan(text);
+    }
+
+    /// Replace the query without scanning for it yet; returns the edit's
+    /// number. A body too large to scan per keystroke is scanned once the
+    /// typing settles, if no later edit or scan came first.
+    pub fn defer_query(&mut self, query: &str) -> u64 {
+        self.query = head_capped(query, MAX_SEARCH_QUERY_BYTES).to_owned();
+        self.edits = self.edits.wrapping_add(1);
+        self.unscanned = Some(self.edits);
+        self.edits
     }
 
     /// Flip case sensitivity and rescan.
@@ -382,6 +403,7 @@ impl BodySearch {
             find_matches(text, &self.query, self.case_sensitive, MAX_SEARCH_MATCHES);
         self.matches = matches;
         self.capped = capped;
+        self.unscanned = None;
         self.forget_position();
     }
 
@@ -446,15 +468,15 @@ impl BodySearch {
         self.current_range()
     }
 
-    /// Counter text, or `None` while the query is empty.
+    /// Counter text, or `None` while the query is empty or not scanned yet.
     pub fn counter(&self) -> Option<String> {
-        (!self.query.is_empty())
+        (!self.query.is_empty() && self.unscanned.is_none())
             .then(|| match_counter(self.current, self.matches.len(), self.capped))
     }
 
-    /// Whether a non-empty query found nothing at all.
+    /// Whether a non-empty, scanned query found nothing at all.
     pub fn no_results(&self) -> bool {
-        !self.query.is_empty() && self.matches.is_empty()
+        !self.query.is_empty() && self.unscanned.is_none() && self.matches.is_empty()
     }
 }
 

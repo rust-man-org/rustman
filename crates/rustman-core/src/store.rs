@@ -27,7 +27,8 @@ pub struct Workspace {
 /// One write to a workspace.
 #[derive(Debug, Clone)]
 pub enum Change {
-    /// Adds a collection, or renames the one with its id.
+    /// Adds a collection, or renames the one with its id and sets its
+    /// source.
     PutCollection(Collection),
     RenameCollection {
         id: String,

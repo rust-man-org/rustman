@@ -1,7 +1,8 @@
 use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{ApiKeyLocation, HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
-use rustman_core::jwt::make_jwt;
+use rustman_core::domain::request::{HttpMethod, graphql_body};
+use rustman_core::domain::resolved::{
+    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
+};
 use rustman_core::url::percent_encode;
 
 /// The request as a multi-line `curl` command, one option per line. Fails
@@ -9,15 +10,25 @@ use rustman_core::url::percent_encode;
 pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let body = body_args(&req.body)?;
     let mut parts = Vec::new();
-    // Without `--request`, curl sends any body as a POST.
-    if req.method != HttpMethod::Get || !body.is_empty() {
-        parts.push(format!("--request {}", req.method));
+    match (&req.method, body.is_empty()) {
+        (HttpMethod::Get, true) => {}
+        // `--request HEAD` makes curl wait for a body that never comes.
+        (HttpMethod::Head, true) => parts.push("--head".to_owned()),
+        // Without `--request`, curl sends any body as a POST.
+        (method, _) => parts.push(format!("--request {method}")),
     }
     parts.push(format!("--url {}", shell_escape(&req.full_url())));
-    parts.extend(auth_header(&req.auth));
+    let auth = req.auth.header();
+    let auth_name = auth.as_ref().map(|&(name, _)| name);
+    parts.extend(
+        auth.as_ref()
+            .and_then(|(name, value)| auth_arg(&req.auth, name, value)),
+    );
+    // Rustman sends the auth's header in place of any row with its name.
     parts.extend(
         req.headers
             .iter()
+            .filter(|(name, _)| !auth_name.is_some_and(|auth| auth.eq_ignore_ascii_case(name)))
             .map(|(name, value)| header_arg(name, value)),
     );
     if let Auth::Cookie { cookies } = &req.auth {
@@ -37,27 +48,16 @@ fn header_arg(name: &str, value: &str) -> String {
     format!("--header {}", shell_escape(&header))
 }
 
-/// The option the auth adds, if any; a query API key is in the URL and a
-/// cookie goes with the other cookies.
-fn auth_header(auth: &Auth<String>) -> Option<String> {
+/// The option that sends the auth's `name: value` header: `--user` for
+/// Basic, the header itself otherwise. A cookie goes with the other cookies.
+fn auth_arg(auth: &Auth<String>, name: &str, value: &str) -> Option<String> {
     match auth {
-        Auth::Bearer { token } if !token.is_empty() => {
-            Some(header_arg("Authorization", &format!("Bearer {token}")))
-        }
-        Auth::Basic { user, pass } if !user.is_empty() => Some(format!(
+        Auth::Basic { user, pass } => Some(format!(
             "--user {}",
             shell_escape(&format!("{user}:{pass}"))
         )),
-        Auth::ApiKey {
-            name,
-            value,
-            location: ApiKeyLocation::Header,
-        } if !name.is_empty() && !value.is_empty() => Some(header_arg(name, value)),
-        Auth::Jwt { secret, subject } if !secret.is_empty() => Some(header_arg(
-            "Authorization",
-            &format!("Bearer {}", make_jwt(subject, secret)),
-        )),
-        _ => None,
+        Auth::Cookie { .. } => None,
+        _ => Some(header_arg(name, value)),
     }
 }
 
@@ -111,9 +111,7 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
 /// Without any file the form goes as `--data-urlencode`, matching how
 /// Rustman sends it.
 fn form_args(fields: &[ResolvedField<'_>]) -> Vec<String> {
-    let multipart = fields
-        .iter()
-        .any(|f| matches!(f.value, FieldValue::File { .. }));
+    let multipart = is_multipart_form(fields);
     fields
         .iter()
         .filter(|f| !f.name.is_empty())
@@ -164,6 +162,8 @@ fn shell_escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use rustman_core::domain::request::ApiKeyLocation;
+
     use super::*;
 
     fn text(name: &str, value: &str) -> ResolvedField<'static> {
@@ -285,6 +285,46 @@ mod tests {
             let cmd = export(&resolved(auth, ResolvedBody::None)).unwrap();
             assert!(cmd.contains(expected), "{expected} not in {cmd}");
         }
+    }
+
+    #[test]
+    fn head_is_written_as_curl_s_own_option() {
+        let mut req = resolved(Auth::None, ResolvedBody::None);
+        req.method = HttpMethod::Head;
+        let cmd = export(&req).unwrap();
+        assert!(cmd.starts_with("curl \\\n  --head \\\n  --url "), "{cmd}");
+        assert!(!cmd.contains("--request"), "{cmd}");
+    }
+
+    #[test]
+    fn the_auth_header_replaces_a_row_with_its_name() {
+        let mut req = resolved(Auth::Bearer { token: "t".into() }, ResolvedBody::None);
+        req.headers = [("authorization", "Bearer stale"), ("X-Tag", "1")]
+            .into_iter()
+            .collect();
+        let cmd = export(&req).unwrap();
+        assert!(cmd.contains("--header 'Authorization: Bearer t'"), "{cmd}");
+        assert!(cmd.contains("--header 'X-Tag: 1'"), "{cmd}");
+        assert!(!cmd.contains("stale"), "{cmd}");
+
+        req.auth = Auth::Basic {
+            user: String::new(),
+            pass: "PAT".into(),
+        };
+        let cmd = export(&req).unwrap();
+        assert!(
+            cmd.contains("--user :PAT") && !cmd.contains("stale"),
+            "{cmd}"
+        );
+
+        req.auth = Auth::Bearer {
+            token: String::new(),
+        };
+        let cmd = export(&req).unwrap();
+        assert!(
+            cmd.contains("Bearer stale"),
+            "no auth is sent, so the row is: {cmd}"
+        );
     }
 
     #[test]

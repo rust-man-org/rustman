@@ -27,7 +27,7 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
         UpdateMsg::Checked(Ok(None)) => state.update = UpdateState::UpToDate,
         // A failed check never interrupts: log it, and let Settings show it.
         UpdateMsg::Checked(Err(e)) => {
-            eprintln!("update check failed: {e}");
+            log::warn!("update check failed: {e}");
             state.update = UpdateState::Idle;
             state.chrome.update_check_error = Some(e);
         }

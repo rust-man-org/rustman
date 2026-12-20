@@ -65,11 +65,13 @@ fn collections_round_trip_in_creation_order() {
         id: "b".into(),
         name: "Newer".into(),
         created_at: 20,
+        source: None,
     };
     let older = Collection {
         id: "a".into(),
         name: "Older".into(),
         created_at: 10,
+        source: None,
     };
     create_collection(&conn, &newer).unwrap();
     create_collection(&conn, &older).unwrap();
@@ -251,6 +253,7 @@ fn one_corrupt_request_does_not_hide_the_rest() {
     )
     .unwrap();
 
+    take_skipped_rows();
     let loaded = get_requests(&conn, "c").unwrap();
     assert_eq!(ids(&loaded), [good.id.as_str()]);
     assert_eq!(
@@ -258,6 +261,8 @@ fn one_corrupt_request_does_not_hide_the_rest() {
         2,
         "the unreadable row stays in the table"
     );
+    assert_eq!(take_skipped_rows(), 1, "the skip is counted");
+    assert_eq!(take_skipped_rows(), 0, "and taken");
 }
 
 #[test]
@@ -322,10 +327,12 @@ fn an_environment_with_unreadable_variables_loads_empty() {
         [],
     )
     .unwrap();
+    take_skipped_rows();
     let loaded = get_environments(&conn).unwrap();
     assert_eq!(loaded.len(), 1);
     assert!(loaded[0].variables.is_empty());
     assert!(loaded[0].is_active);
+    assert_eq!(take_skipped_rows(), 1);
 }
 
 #[test]

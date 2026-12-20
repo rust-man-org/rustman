@@ -70,6 +70,11 @@ impl FormatRegistry {
     /// rather than why it isn't OpenAPI. A leading byte order mark, as
     /// Windows editors write, is not part of the document.
     pub fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        self.import_with_format(text).map(|(_, outcome)| outcome)
+    }
+
+    /// [`Self::import`], and the name of the format that read `text`.
+    pub fn import_with_format(&self, text: &str) -> Result<(&'static str, ImportOutcome), String> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let ranked = self.ranked(text);
         let certain = ranked
@@ -81,7 +86,7 @@ impl FormatRegistry {
         let mut first_error = None;
         for (importer, confidence) in candidates {
             match importer.import(text) {
-                Ok(outcome) => return Ok(outcome),
+                Ok(outcome) => return Ok((importer.name(), outcome)),
                 Err(e) if first_error.is_none() && confidence > Confidence::No => {
                     first_error = Some(format!("This looks like a {}, but {e}", importer.name()));
                 }
@@ -234,12 +239,18 @@ mod tests {
             (fixture("petstore-oas3.json"), "OpenAPI spec"),
             (fixture("petstore-swagger2.json"), "OpenAPI spec"),
             (fixture("storefront-oas3.json"), "OpenAPI spec"),
+            (
+                "openapi: 3.0.0\ninfo: {title: O, version: '1'}\npaths: {/a: {get: {}}}\n"
+                    .to_owned(),
+                "OpenAPI spec",
+            ),
             (native, "Rustman collection"),
             (httpie.to_owned(), "HTTPie export"),
         ];
         for (text, format) in cases {
             assert_eq!(claimants(&text), [format]);
-            assert!(FormatRegistry::standard().import(&text).is_ok(), "{format}");
+            let read = FormatRegistry::standard().import_with_format(&text);
+            assert_eq!(read.map(|(name, _)| name), Ok(format));
         }
     }
 

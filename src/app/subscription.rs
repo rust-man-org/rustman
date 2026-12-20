@@ -3,7 +3,7 @@ use iced::event::{self, Event};
 use iced::{Subscription, keyboard, window};
 
 use crate::{
-    message::{Message, PaletteMsg, RequestMsg, WsMsg},
+    message::{Message, PaletteMsg, RequestMsg, ResponseMsg, WsMsg},
     services::websocket,
 };
 
@@ -78,9 +78,11 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     if state.sidebar.drag.is_some() {
         all.push(event::listen_with(tree_drag_events));
     }
-    if state.tabs.tabs.iter().any(|t| t.is_loading) {
+    // Only the loading pane's "1.2 s" counter needs rebuilding: its progress
+    // bar animates itself, and a background tab's request shows nothing.
+    if state.tabs.active_tab().is_loading {
         all.push(
-            iced::time::every(std::time::Duration::from_millis(33))
+            iced::time::every(std::time::Duration::from_millis(100))
                 .map(|_| Message::App(crate::message::AppMsg::SpinnerTick)),
         );
     }
@@ -248,7 +250,9 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         keyboard::Key::Character("i") if modifiers.command() => {
             Some(Message::Request(RequestMsg::ImportFromClipboard))
         }
-        keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => None,
+        keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => {
+            Some(Message::Response(ResponseMsg::SearchOpen))
+        }
         keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
@@ -346,6 +350,31 @@ mod tests {
         assert!(global_keys(ctrl_w(), event::Status::Captured, id).is_none());
         let close = Event::Window(window::Event::CloseRequested);
         assert!(global_keys(close, event::Status::Captured, id).is_some(), "closing the window always works");
+    }
+
+    /// Ctrl+F opens the response find bar unless a widget took it: a focused
+    /// code editor captures it for its own search.
+    #[test]
+    fn ctrl_f_opens_response_search_unless_an_editor_took_it() {
+        let id = window::Id::unique();
+        let ctrl_f = || press("f", Modifiers::COMMAND);
+        assert!(matches!(
+            global_keys(ctrl_f(), event::Status::Ignored, id),
+            Some(Message::Response(ResponseMsg::SearchOpen))
+        ));
+        assert!(global_keys(ctrl_f(), event::Status::Captured, id).is_none());
+    }
+
+    #[test]
+    fn only_a_loading_active_tab_ticks() {
+        let dir = crate::test_support::TempDir::new("loading-tick");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.new_tab();
+        let idle = subscription(&state).units();
+        state.tabs.tabs[0].is_loading = true;
+        assert_eq!(subscription(&state).units(), idle, "a background tab's request redraws nothing");
+        state.tabs.active_tab_mut().is_loading = true;
+        assert_eq!(subscription(&state).units(), idle + 1);
     }
 
     #[test]

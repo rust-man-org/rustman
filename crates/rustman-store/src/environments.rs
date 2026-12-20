@@ -24,7 +24,7 @@ pub(crate) fn all(conn: &Connection) -> Result<Vec<AppEnvironment>, DbError> {
 /// can be fixed from the UI rather than vanishing.
 fn variables(json: &str, env_id: &str) -> HashMap<String, String> {
     serde_json::from_str(json).unwrap_or_else(|e| {
-        eprintln!("rustman: environment {env_id} has unreadable variables: {e}");
+        crate::rows::skipped(format_args!("variables of environment {env_id}: {e}"));
         HashMap::new()
     })
 }

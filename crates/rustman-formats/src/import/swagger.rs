@@ -40,16 +40,14 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
         .ok_or("missing 'paths'")?;
 
     let collection = Collection::new(name);
-    let mut warnings = Vec::new();
-    let requests = walk_paths(&collection.id, &base_url, paths, body_of, &mut warnings);
-    Ok(ImportOutcome {
-        collections: vec![ImportedCollection {
-            collection,
-            requests,
-            groups: Vec::new(),
-        }],
-        warnings,
-    })
+    let mut outcome = ImportOutcome::default();
+    let requests = walk_paths(&collection.id, &base_url, paths, body_of, &mut outcome);
+    outcome.collections.push(ImportedCollection {
+        collection,
+        requests,
+        groups: Vec::new(),
+    });
+    Ok(outcome)
 }
 
 /// JSON, or else YAML. A file that opens like JSON is held to JSON, so its
@@ -143,13 +141,14 @@ fn extract_request_body_swagger(op: &Value) -> (String, BodyType) {
 
 // ── Shared ────────────────────────────────────────────────────────────────────
 
-/// One request per operation, the query folded into the URL.
+/// One request per operation, the query folded into the URL. Warnings and
+/// each request's `operationId` go to `outcome`.
 fn walk_paths(
     col_id: &str,
     base_url: &str,
     paths: &serde_json::Map<String, Value>,
     body_of: BodyOf,
-    warnings: &mut Vec<String>,
+    outcome: &mut ImportOutcome,
 ) -> Vec<SavedRequest> {
     const METHODS: [&str; 8] = [
         "get", "post", "put", "patch", "delete", "head", "options", "trace",
@@ -171,7 +170,7 @@ fn walk_paths(
                 .map_or_else(|| label.clone(), str::to_owned);
             let mut req = SavedRequest::new_in(col_id.to_owned(), name);
             req.method = method_str.parse().unwrap_or_else(|_| {
-                warnings.push(format!(
+                outcome.warnings.push(format!(
                     "{label} uses a method Rustman can't send, so it was imported as GET"
                 ));
                 HttpMethod::Get
@@ -179,6 +178,11 @@ fn walk_paths(
             req.url = operation_url(base_url, path, op);
             req.headers = extract_headers(op);
             (req.body, req.body_type) = body_of(op);
+            if let Some(operation_id) = op.get("operationId").and_then(Value::as_str) {
+                outcome
+                    .operation_ids
+                    .insert(req.id.clone(), operation_id.to_owned());
+            }
             out.push(req);
         }
     }
@@ -370,6 +374,21 @@ mod tests {
             outcome.warnings,
             ["TRACE /debug uses a method Rustman can't send, so it was imported as GET"]
         );
+    }
+
+    #[test]
+    fn operation_ids_are_kept_by_request_id() {
+        let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"}, "paths": {
+            "/pets": {"get": {"operationId": "listPets", "summary": "List"}, "post": {}}}}"#;
+        let outcome = super::import(spec).unwrap();
+        let requests = &outcome.collections[0].requests;
+        assert_eq!(requests.len(), 2);
+        let ids: Vec<(&str, &str)> = outcome
+            .operation_ids
+            .iter()
+            .map(|(id, op)| (id.as_str(), op.as_str()))
+            .collect();
+        assert_eq!(ids, [(requests[0].id.as_str(), "listPets")]);
     }
 
     #[test]

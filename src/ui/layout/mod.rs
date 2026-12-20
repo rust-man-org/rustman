@@ -56,6 +56,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {
         dialogs::import_clash_dialog(state)
+    } else if state.refresh.is_some() {
+        dialogs::refresh_dialog(state)
     } else if state.sidebar.confirm_delete.is_some() {
         dialogs::delete_confirm_dialog(state)
     } else if state.sidebar.folder_dialog.is_some() {
@@ -105,8 +107,10 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
+type RailIcon = (SidebarPanel, fn() -> Text<'static>, &'static str);
+
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
-    let top_icons: [(SidebarPanel, fn() -> Text<'static>, &'static str); 4] = [
+    let top_icons: [RailIcon; 4] = [
         (SidebarPanel::Collections, icons::collections, "Collections"),
         (SidebarPanel::History, icons::history, "History"),
         (
@@ -242,7 +246,11 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // why this can't just OR every editor's has_keyboard_focus() together
     // regardless of which tab is showing — a hidden editor's focus flag goes
     // stale and never clears once you've typed in it.
-    let editors_focused = state.any_visible_code_editor_focused();
+    let history = |redo: bool, message: RequestMsg| {
+        (!state.code_editor_keeps_history_key(redo)).then_some(Message::Request(message))
+    };
+    let undo_delete = (state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
+        .then_some(Message::Sidebar(SidebarMsg::UndoDelete));
 
     // App shortcuts belong to the main window, not to whatever modal is on
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
@@ -256,11 +264,12 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         }
         .spacing(0)
         .height(Length::Fill),
-        !editors_focused,
-        Message::Request(RequestMsg::Undo),
-        Message::Request(RequestMsg::Redo),
+        history(false, RequestMsg::Undo),
+        history(true, RequestMsg::Redo),
         Message::Request(RequestMsg::Send),
     )
+    .on_idle_undo(undo_delete)
+    .untracked(&UNTRACKED_INPUTS)
     .enabled(!modal_open)
     .shortcuts((!modal_open).then_some(if active_tab.is_loading {
         loading_shortcuts as _
@@ -271,6 +280,14 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     .height(Length::Fill)
     .into()
 }
+
+/// Main-area inputs no undo step records: the find bar, the socket draft and
+/// the script console.
+static UNTRACKED_INPUTS: [iced::widget::Id; 3] = [
+    iced::widget::Id::new(response::body::SEARCH_INPUT_ID),
+    iced::widget::Id::new(request::websocket::DRAFT_INPUT_ID),
+    iced::widget::Id::new(response::console::CONSOLE_ID),
+];
 
 /// Shortcuts every API client has that the global key listener lacks:
 /// Ctrl+L focuses the URL (browser muscle memory), Ctrl+K opens the palette
@@ -481,3 +498,106 @@ mod shortcut_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod undo_key_tests {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::Operation as _;
+    use iced::advanced::widget::operation::{self, Outcome, focusable};
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
+    use iced::{Event, Pixels, Size, mouse};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    use crate::app::AppState;
+    use crate::message::{Message, RequestMsg, SidebarMsg};
+    use crate::test_support::TempDir;
+
+    fn app(name: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(name);
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
+        state.tabs.active_tab_mut().set_url("https://x.io".into());
+        (dir, state)
+    }
+
+    /// What Ctrl+Z in the window publishes while the widget `focused` has
+    /// the focus, or nothing does.
+    fn ctrl_z(state: &AppState, focused: Option<&'static str>) -> Vec<Message> {
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(super::view(state), Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        if let Some(id) = focused {
+            ui.operate(&renderer, &mut focusable::focus(id.into()));
+            let mut probe = focusable::is_focused(id.into());
+            ui.operate(&renderer, &mut operation::black_box(&mut probe));
+            assert!(matches!(probe.finish(), Outcome::Some(true)), "{id} is on screen and took the focus");
+        }
+        let press = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character("z".into()),
+            modified_key: Key::Character("z".into()),
+            physical_key: key::Physical::Code(key::Code::KeyZ),
+            location: Location::Standard,
+            modifiers: if cfg!(target_os = "macos") { Modifiers::LOGO } else { Modifiers::CTRL },
+            text: None,
+            repeat: false,
+        });
+        let mut messages = Vec::new();
+        let _ = ui.update(&[press], mouse::Cursor::Unavailable, &mut renderer, &mut iced::advanced::clipboard::Null, &mut messages);
+        messages
+    }
+
+    fn undoes_request(messages: &[Message]) -> bool {
+        messages.iter().any(|m| matches!(m, Message::Request(RequestMsg::Undo)))
+    }
+
+    /// Ctrl+Z in an input no step records must not revert the request.
+    #[test]
+    fn ctrl_z_in_an_untracked_input_leaves_the_request_alone() {
+        let (_dir, mut state) = app("undo-key-untracked");
+        let tab = state.tabs.active_tab_mut();
+        tab.set_response(crate::domain::response::HttpResponse { status: 200, body: "{}".into(), ..Default::default() }, 30_000);
+        tab.set_viewer_content("{}".into(), true);
+        tab.viewer_search.open("{}");
+        assert!(undoes_request(&ctrl_z(&state, Some(crate::ui::request::url_bar::URL_EDITOR_ID))), "the URL bar's edits are the request's");
+        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::response::body::SEARCH_INPUT_ID))), "find bar");
+
+        let tab = state.tabs.active_tab_mut();
+        tab.active_response_tab = crate::message::ResponseTab::Tests;
+        tab.set_script_logs(vec![rustman_core::script::ScriptLog {
+            source: rustman_core::script::ScriptSource::Test,
+            text: "printed".into(),
+        }]);
+        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::response::console::CONSOLE_ID))), "console");
+
+        state.tabs.active_tab_mut().set_url("ws://x.io".into());
+        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::request::websocket::DRAFT_INPUT_ID))), "socket draft");
+    }
+
+    /// With a deletion on offer and no field focused, Ctrl+Z takes the
+    /// deletion back; a field being typed in still undoes its own edits.
+    #[test]
+    fn ctrl_z_with_nothing_focused_takes_a_deletion_back() {
+        use crate::state::sidebar::{Deleted, Undo};
+        let (_dir, mut state) = app("undo-key-delete");
+        let env = crate::domain::environment::AppEnvironment {
+            id: "dev".into(),
+            name: "dev".into(),
+            variables: Default::default(),
+            is_active: false,
+        };
+        state.sidebar.undo = Some(Undo { seq: 1, item: Deleted::Environment { env, index: 0 } });
+        let restores = |messages: &[Message]| messages.iter().any(|m| matches!(m, Message::Sidebar(SidebarMsg::UndoDelete)));
+
+        let idle = ctrl_z(&state, None);
+        assert!(restores(&idle) && !undoes_request(&idle), "{idle:?}");
+        let typing = ctrl_z(&state, Some(crate::ui::request::url_bar::URL_EDITOR_ID));
+        assert!(undoes_request(&typing) && !restores(&typing), "{typing:?}");
+        state.sidebar.undo = None;
+        assert!(undoes_request(&ctrl_z(&state, None)), "without a deletion, undo is the request's");
+    }
+}
+

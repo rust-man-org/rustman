@@ -1,87 +1,50 @@
 use iced::{
     Background, Border, Element, Length,
-    widget::{column, container, row, text, text_editor},
+    widget::{column, container, row, text},
 };
 
 use crate::{
-    message::{Message, ResponseMsg},
+    message::Message,
     state::tabs::RequestTabState,
-    ui::{theme::Palette, widgets::kv_table},
+    ui::{theme::{Palette, Tokens}, widgets::kv_table},
 };
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
-    if let Some(err) = &tab.script_error {
-        return container(
-            column![
-                text("Script error")
-                    .size(13)
-                    .color(Palette::error())
-                    .font(crate::ui::theme::UI_FONT_MEDIUM),
-                iced::widget::Space::new().height(6),
-                text(err.clone())
-                    .size(12)
-                    .color(Palette::text_muted())
-                    .font(crate::ui::theme::MONO),
-            ]
-            .align_x(iced::Alignment::Center),
-        )
-        .padding(24)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .into();
-    }
+/// Tallest the console grows in this tab.
+const CONSOLE_MAX_HEIGHT: f32 = 400.0;
 
-    if tab.test_results.is_empty() && tab.script_logs.is_empty() {
+pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    if tab.script_error.is_none() && tab.test_results.is_empty() && tab.script_logs.is_empty() {
         return kv_table::empty_state(
-            "No tests yet. Write a test script in the Scripts tab — test(\"name\", condition).",
+            "No tests or output yet. In the Scripts tab, test(\"name\", condition) adds a test and print(value) writes here.",
         );
     }
 
     let mut col = column![].spacing(0);
 
-    if !tab.script_logs.is_empty() {
-        // A real text_editor (kept read-only-in-effect — see console_editor's
-        // doc comment) instead of plain `text` widgets, so the printed
-        // values are actually selectable and copyable for debugging.
-        let line_count = tab.console_editor.line_count().max(1);
-        let editor_height = ((line_count as f32) * 20.0 + 24.0).clamp(140.0, 400.0);
+    if let Some(err) = &tab.script_error {
         col = col.push(
-            container(
-                text("Console")
-                    .size(11)
-                    .color(Palette::text_muted())
+            container(column![
+                text("Script error")
+                    .size(13)
+                    .color(Palette::error())
                     .font(crate::ui::theme::UI_FONT_MEDIUM),
-            )
-            .padding([8, 12]),
-        );
-        col = col.push(
-            container(
-                text_editor(&tab.console_editor)
-                    .on_action(|a| Message::Response(ResponseMsg::ConsoleEdited(a)))
-                    .font(crate::ui::theme::MONO)
+                iced::widget::Space::new().height(6),
+                text(err.as_str())
                     .size(12)
-                    .height(editor_height)
-                    .style(|_theme, _status| text_editor::Style {
-                        background: Background::Color(Palette::surface()),
-                        border: Border {
-                            color: Palette::border_subtle(),
-                            width: 0.0,
-                            radius: 0.0.into(),
-                        },
-                        placeholder: Palette::text_subtle(),
-                        value: Palette::text(),
-                        selection: Palette::accent_soft(),
-                    }),
-            )
-            .padding([2, 10])
+                    .color(Palette::text_muted())
+                    .font(crate::ui::theme::MONO),
+            ])
+            .padding(12)
             .width(Length::Fill),
         );
     }
 
+    if !tab.script_logs.is_empty() {
+        col = col.push(super::console::view(tab, t, CONSOLE_MAX_HEIGHT));
+    }
+
     if tab.test_results.is_empty() {
-        return crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
+        return crate::ui::components::scroll::vertical(t, col)
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
@@ -139,7 +102,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         );
     }
 
-    crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
+    crate::ui::components::scroll::vertical(t, col)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()

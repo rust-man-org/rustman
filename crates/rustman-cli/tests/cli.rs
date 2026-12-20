@@ -79,6 +79,7 @@ fn collection() -> (Collection, Vec<SavedRequest>) {
         id: "col-cli".into(),
         name: "Shop".into(),
         created_at: 0,
+        source: None,
     };
     let requests = vec![
         request(&collection, "Healthy", "/ok", 0),
@@ -261,6 +262,21 @@ fn nothing_to_run_is_a_usage_error() {
         "no database is created"
     );
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let output = Command::new(env!("CARGO_BIN_EXE_rustman-cli"))
+            .args(["run".as_ref(), std::ffi::OsStr::from_bytes(b"caf\xe9.json")])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("argument 'caf\u{fffd}.json' is not valid UTF-8"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
     let output = cli(&["fly"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("unknown command 'fly'"));
@@ -270,6 +286,45 @@ fn nothing_to_run_is_a_usage_error() {
     let output = cli(&["run", &file, "--request", "Nope"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("no request is called 'Nope'"));
+}
+
+#[test]
+fn a_postman_collection_s_variables_are_used_under_the_given_ones() {
+    let dir = TempDir::new("cli-postman-vars");
+    let file = dir.path().join("postman.json");
+    let (base, server) = serve();
+    let collection = serde_json::json!({
+        "info": {
+            "name": "PM",
+            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+        },
+        "item": [{
+            "name": "Ping",
+            "request": {
+                "method": "GET",
+                "url": "{{base}}/ok",
+                "header": [{ "key": "X-Token", "value": "{{token}}" }]
+            }
+        }],
+        "variable": [
+            { "key": "base", "value": base },
+            { "key": "token", "value": "from-collection" }
+        ]
+    });
+    std::fs::write(&file, collection.to_string()).unwrap();
+    let file = file.to_string_lossy().into_owned();
+
+    let output = cli(&["run", &file]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = cli(&["run", &file, "--var", "token=typed"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let heads: Vec<String> = heads(&server)
+        .iter()
+        .map(|h| h.to_ascii_lowercase())
+        .collect();
+    assert!(heads[0].contains("x-token: from-collection"), "{heads:?}");
+    assert!(heads[1].contains("x-token: typed"), "{heads:?}");
 }
 
 #[test]
@@ -341,6 +396,52 @@ fn a_script_sets_a_variable_the_next_request_sends_and_a_failed_test_fails_the_r
     assert!(printed.contains("failed: is created"), "{printed}");
     assert!(!printed.contains("failed: logged in"), "{printed}");
     assert!(printed.ends_with("2 requests, 1 failed\n"), "{printed}");
+}
+
+#[test]
+fn the_report_shows_the_url_as_sent_with_its_credentials_masked() {
+    let dir = TempDir::new("cli-report-url");
+    let (collection, _) = collection();
+    let mut keyed = request(&collection, "Keyed", "/ok", 0);
+    let param = |key: &str, value: &str| KeyValue {
+        id: key.into(),
+        key: key.into(),
+        value: value.into(),
+        enabled: true,
+    };
+    keyed.params = vec![param("api_key", "{{key}}"), param("step", "{{step}}")];
+    keyed.test_script = "set_env(\"step\", \"after\")".into();
+    let path = dir.path().join("keyed.json");
+    let file = ImportedCollection {
+        collection,
+        requests: vec![keyed],
+        groups: Vec::new(),
+    };
+    std::fs::write(&path, native_export(&file, ExportOptions::default())).unwrap();
+    let (base, server) = serve();
+
+    let output = cli(&[
+        "run",
+        &path.to_string_lossy(),
+        "--json",
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "key=s3cret",
+        "--var",
+        "step=before",
+    ]);
+
+    let heads = heads(&server);
+    assert!(
+        heads[0].starts_with("GET /ok?api_key=s3cret&step=before "),
+        "{heads:?}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["requests"][0]["url"],
+        format!("{base}/ok?api_key=***&step=before")
+    );
 }
 
 #[test]

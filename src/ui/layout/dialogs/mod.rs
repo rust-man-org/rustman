@@ -2,10 +2,10 @@
 //! footer. Esc and a click on the scrim dismiss them.
 
 use iced::widget::{Space, Text, column, container, row, text};
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg};
+use crate::message::{ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg, UrlMsg};
 use crate::state::sidebar::Clash;
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on, button_with_icon};
@@ -15,13 +15,15 @@ use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD,
-    SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
+    SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
 mod locations;
+mod source;
 
 pub(super) use locations::{folder_dialog, save_dialog};
+pub(super) use source::refresh_dialog;
 
 const NARROW: f32 = 420.0;
 const MEDIUM: f32 = 480.0;
@@ -104,6 +106,16 @@ fn label<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
     container(text(s).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted))
         .padding(Padding {
             bottom: SPACE_XS + 2.0,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+/// A line of small text under a field: a hint, or what went wrong.
+fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
+    container(text(s).size(TEXT_SM).line_height(line(LINE_SM)).color(color))
+        .padding(Padding {
+            top: SPACE_XS + 2.0,
             ..Padding::ZERO
         })
         .into()
@@ -391,9 +403,14 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
 
 pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
+    let close = Message::Request(RequestMsg::CloseImportDialog);
+    let mut footer = vec![cancel(t, "Cancel", close.clone())];
     let body: Element<'_, Message> = if state.importing {
         container(paragraph(t, "Reading the command…")).height(OPTION_ROW).center_y(OPTION_ROW).into()
     } else {
+        let form = &state.url_import;
+        let fetch = (!form.url.trim().is_empty() && !form.fetching).then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
+        footer.push(confirm(t, "Import URL", fetch));
         column![
             option(
                 t,
@@ -419,16 +436,18 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),
+            Space::new().height(SPACE_XL),
+            source::url_form(state, t),
         ]
         .into()
     };
     Dialog {
         width: MEDIUM,
         title: title(t, "Import"),
-        subtitle: Some(paragraph(t, "Bring in a request from the command line, or a whole collection.")),
+        subtitle: Some(paragraph(t, "Bring in a request from the command line, or a whole collection from a file or a URL.")),
         body,
-        footer: vec![cancel(t, "Cancel", Message::Request(RequestMsg::CloseImportDialog))],
-        dismiss: Message::Request(RequestMsg::CloseImportDialog),
+        footer,
+        dismiss: close,
     }
     .view(t)
 }

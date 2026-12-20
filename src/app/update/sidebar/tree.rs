@@ -83,15 +83,14 @@ fn handle_gesture(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 drag.target = None;
             }
         }
-        SidebarMsg::ItemDragStray { pressed } => {
-            if state.sidebar.drag.as_ref().is_some_and(|d| d.active) {
+        SidebarMsg::ItemDragStray { pressed }
+            if state.sidebar.drag.as_ref().is_some_and(|d| d.active) => {
                 if pressed {
                     state.sidebar.drag = None;
                 } else {
                     return finish_gesture(state);
                 }
             }
-        }
         SidebarMsg::ItemDragEnd => return finish_gesture(state),
         SidebarMsg::ItemDragCancel => state.sidebar.drag = None,
         _ => {}
@@ -182,6 +181,7 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
         id: uuid::Uuid::new_v4().to_string(),
         name: name.to_owned(),
         created_at: chrono::Utc::now().timestamp_millis(),
+        source: None,
     };
     state.write(vec![Change::PutCollection(collection.clone())]);
     let id = collection.id.clone();

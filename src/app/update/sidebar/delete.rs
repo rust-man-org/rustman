@@ -63,6 +63,7 @@ fn delete_collection(state: &mut AppState, id: &str) {
     state.groups.retain(|g| !group_ids.contains(&g.id));
     state.collections.retain(|c| c.id != id);
     state.requests.remove(id);
+    crate::app::update::git::forget_collection(state, id);
     close_menu_if(state, |menu| menu == id || group_ids.iter().any(|g| g == menu));
     state.write(vec![Change::DeleteCollection { id: id.to_owned() }]);
 }
@@ -112,7 +113,7 @@ fn offer_undo(state: &mut AppState, item: Deleted) -> Task<Message> {
 }
 
 /// Puts the deleted item back as it was: same id, same place, and the tabs
-/// that showed a request saved as it again.
+/// that showed a request saved as it again, modified if edited since.
 fn undo(state: &mut AppState) {
     let Some(Undo { item, .. }) = state.sidebar.undo.take() else { return };
     match item {
@@ -124,10 +125,10 @@ fn undo(state: &mut AppState) {
                 return;
             }
             state.write(vec![Change::PutRequest(request.clone())]);
-            for (tab_id, modified) in tabs {
+            for tab_id in tabs {
                 if let Some(tab) = state.tabs.tabs.iter_mut().find(|t| t.id == tab_id && t.saved_as.is_none()) {
                     tab.saved_as = Some((request.collection_id.clone(), request.id.clone()));
-                    tab.modified = modified;
+                    tab.modified = !tab.matches_saved(Some(&request));
                 }
             }
             let siblings = state.requests.entry(request.collection_id.clone()).or_default();
@@ -142,13 +143,12 @@ fn undo(state: &mut AppState) {
 }
 
 /// Unbinds the tabs showing any of `request_ids` from their deleted
-/// request; they keep their content as modified drafts. Returns each such
-/// tab's id with the modified flag it had.
-fn detach_tabs(state: &mut AppState, request_ids: &HashSet<String>) -> Vec<(String, bool)> {
+/// request; they keep their content as modified drafts. Returns their ids.
+fn detach_tabs(state: &mut AppState, request_ids: &HashSet<String>) -> Vec<String> {
     let mut detached = Vec::new();
     for tab in &mut state.tabs.tabs {
         if tab.saved_as.as_ref().is_some_and(|(_, id)| request_ids.contains(id)) {
-            detached.push((tab.id.clone(), tab.modified));
+            detached.push(tab.id.clone());
             tab.saved_as = None;
             tab.modified = true;
         }
