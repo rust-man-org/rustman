@@ -21,13 +21,14 @@
   #define MyArch "x86_64"
 #endif
 
-; x64compatible also matches ARM64, so gate by arch or the arm64 installer
-; would install its ARM64 binary on an x64 machine.
+; x64compatible also matches ARM64, so gate by arch: the arm64 installer
+; only runs on Arm64, and the x64 installer stays off Arm64 (which has its
+; own build) and off 32-bit Windows.
 #if MyArch == "aarch64"
   #define MyArchAllowed "arm64"
   #define MyArchInstallMode "arm64"
 #else
-  #define MyArchAllowed "x64compatible"
+  #define MyArchAllowed "x64compatible and not arm64"
   #define MyArchInstallMode "x64compatible"
 #endif
 
