@@ -155,6 +155,7 @@ jobs:
       - name: Package AppImage
         env:
           ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: packaging/linux/build-appimage.sh
 
       - name: Package CLI
@@ -169,6 +170,7 @@ jobs:
           files: |
             rustman-linux-${{ matrix.arch }}.tar.gz
             Rustman-linux-${{ matrix.arch }}.AppImage
+            Rustman-linux-${{ matrix.arch }}.AppImage.zsync
             rustman-cli-${{ matrix.arch }}-linux.tar.gz
 
   # ── Rustman iced · macOS universal binary ────────────────────────────────────
@@ -411,7 +413,8 @@ jobs:
           mkdir assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
             --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg' \
-            --pattern '*.AppImage' --pattern '*-setup-*.exe'
+            --pattern '*.AppImage' --pattern '*.AppImage.zsync' \
+            --pattern '*-setup-*.exe'
           (cd assets && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
 

@@ -15,7 +15,7 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 - **Import from a URL, and refresh it.** Import an OpenAPI, Postman, single-file Bruno or Rustman collection from a URL, with a header and `{{variables}}` from the active environment. **Refresh** re-fetches it and shows what would change before updating in place ([#67](https://github.com/rust-man-org/rustman/issues/67)).
 - **Bruno import.** Import a classic `.bru` project folder, an OpenCollection YAML project, a single-file Bruno JSON export or a standalone `.bru` request. Folders, auth, headers, environments and bodies come across ([#78](https://github.com/rust-man-org/rustman/pull/78)).
 - **Better OpenAPI and Swagger import.** Bodies, params, tag folders, servers as environments and security schemes mapped to auth, for OpenAPI 3 and Swagger 2 ([#75](https://github.com/rust-man-org/rustman/issues/75)).
-- **Linux AppImage.** Release downloads include `Rustman-linux-x86_64.AppImage` and `Rustman-linux-aarch64.AppImage`, with the icon and desktop entry inside. The in-app updater replaces the AppImage file in place ([#77](https://github.com/rust-man-org/rustman/issues/77)).
+- **Linux AppImage.** Release downloads include `Rustman-linux-x86_64.AppImage` and `Rustman-linux-aarch64.AppImage`, with the icon and desktop entry inside, plus `.zsync` files and embedded update info for AppImage managers and AppImageUpdate. The in-app updater replaces the AppImage file in place ([#77](https://github.com/rust-man-org/rustman/issues/77), [#79](https://github.com/rust-man-org/rustman/issues/79)).
 - **Windows setup installer.** Release downloads include `Rustman-*-setup-x86_64.exe` and `Rustman-*-setup-aarch64.exe`, with Start Menu and uninstall entries, next to the zip.
 - **Reworked undo, log file, script console and data-loss fixes.** See the release notes for the full list.
 - **`rustman-cli run`** ships with every release and runs Bruno project directories too ([#19](https://github.com/rust-man-org/rustman/issues/19)).
@@ -186,7 +186,7 @@ Grab the latest build from the [releases page](https://github.com/rust-man-org/r
 
 From 0.4.0 on, each release also has a `SHA256SUMS` file for checking the downloads.
 
-The Windows setup.exe installs the binary with Start Menu and uninstall entries (`packaging/windows/rustman.iss`). The zip is still what the in-app updater downloads. The Linux AppImage holds the binary, icon, desktop entry and `libz`; make it executable and run it (it needs FUSE 2, or `--appimage-extract-and-run` where FUSE is unavailable). The tarball holds the binary, its icon and desktop entry, and `install-desktop-entry.sh`, which installs the last two for your user so the app shows its own icon. The binary has no WebKitGTK, GTK or PDF runtime dependency. HTML responses show as readable text, and PDFs as a binary-response summary.
+The Windows setup.exe installs the binary with Start Menu and uninstall entries (`packaging/windows/rustman.iss`). The zip is still what the in-app updater downloads. The Linux AppImage holds the binary, icon, desktop entry, `libz`, `X-AppImage-*` metadata and AppImageUpdate info, and ships with a matching `.zsync` file; make it executable and run it (it needs FUSE 2, or `--appimage-extract-and-run` where FUSE is unavailable). The tarball holds the binary, its icon and desktop entry, and `install-desktop-entry.sh`, which installs the last two for your user so the app shows its own icon. The binary has no WebKitGTK, GTK or PDF runtime dependency. HTML responses show as readable text, and PDFs as a binary-response summary.
 
 ### Debian
 
@@ -241,7 +241,7 @@ ISCC.exe packaging\windows\rustman.iss
 
 The setup lands in `dist/`. Pass `/DMyAppVersion=…` and `/DMyArch=…` to override the defaults in the script.
 
-On Linux, after a release build, `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` for the host x86_64 or aarch64 (or set `ARCH`) with pinned, checksum-verified AppImage tools.
+On Linux, after a release build, `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` and its `.zsync` file for the host x86_64 or aarch64 (or set `ARCH`, and `VERSION` to override the version from `Cargo.toml`) with pinned, checksum-verified AppImage tools.
 
 ### Development
 

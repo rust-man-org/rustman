@@ -10,7 +10,7 @@ You need Rust 1.88 or newer: the code is edition 2024 and uses let chains, and s
 
 - `cargo build --release` builds the app at `target/release/rustman`. A plain `cargo build` in the root builds only the app package.
 - `cargo build --release -p rustman-cli` builds the command line runner at `target/release/rustman-cli`.
-- `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` from the release binary with pinned, SHA-256-checked appimagetool 1.9.1 and type2-runtime 20251108.
+- `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` and its `.zsync` from the release binary with pinned, SHA-256-checked appimagetool 1.9.1 and type2-runtime 20251108. It stamps `X-AppImage-*` metadata from the version in `Cargo.toml` (or `VERSION`) and embeds `gh-releases-zsync` update info.
 - `cargo run` for day to day work.
 
 For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates.
@@ -200,7 +200,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Pre-request and test scripts | works | `rustman_core::script::prepare` and `run_tests` run the global script, then the request's own, through the `rustman-script` `Engine`, and apply the effects (`SetHeader`, `SetBody`, `SetEnv`, `Test`, `Log`). Variables are expanded after the pre-request scripts. Results and the Console show in the Tests tab. |
 | Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, and AES-256-GCM. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops, no user-defined functions, no regex. |
 | Command line runner | works | `rustman-cli run`; see the crate table. Ships in the release archives as `rustman-cli-<arch>-<os>`, and reads collection files, Bruno project directories or a saved collection. |
-| Linux AppImage | works | `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` for x86_64 and aarch64 with the desktop entry (without `TryExec`), icon and `libz`, using pinned appimagetool 1.9.1 and type2-runtime 20251108 checked by SHA-256. |
+| Linux AppImage | works | `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` for x86_64 and aarch64 with the desktop entry (without `TryExec`, plus `X-AppImage-*` metadata), icon and `libz`, using pinned appimagetool 1.9.1 and type2-runtime 20251108 checked by SHA-256. `appimagetool -u` embeds `gh-releases-zsync` update info and writes the matching `.AppImage.zsync`. |
 | Self update | works | Checks GitHub releases, verifies the archive or AppImage against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace` (or renames a new AppImage over `APPIMAGE`), then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
