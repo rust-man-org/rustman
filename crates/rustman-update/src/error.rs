@@ -21,6 +21,10 @@ pub(crate) enum UpdateError {
     NotABinary([u8; 4]),
     #[error("current exe has no parent dir")]
     NoExeDir,
+    #[error("APPIMAGE is not set; not running from an AppImage")]
+    NotInAppImage,
+    #[error("the AppImage path has no parent dir")]
+    NoAppImageDir,
     #[cfg(target_os = "windows")]
     #[error("{0}")]
     Archive(String),

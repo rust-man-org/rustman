@@ -11,6 +11,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "clippy.toml"
+      - "packaging/**"
       - ".github/workflows/ci-iced.yml"
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "clippy.toml"
+      - "packaging/**"
       - ".github/workflows/ci-iced.yml"
 
 jobs:
@@ -62,6 +64,9 @@ jobs:
 
       - name: Build (release)
         run: cargo build --release
+
+      - name: Build AppImage
+        run: packaging/linux/build-appimage.sh
 
       - name: Check distro build (no self-update feature)
         run: cargo check --workspace --no-default-features --all-targets

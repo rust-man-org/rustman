@@ -26,6 +26,40 @@ pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> 
     Ok(())
 }
 
+/// Writes a downloaded `AppImage` over the `AppImage` file the app is running
+/// from. Renaming over it leaves the running mount's inode alone; the next
+/// launch runs the new file.
+pub(crate) fn replace_appimage(appimage: &[u8]) -> Result<(), UpdateError> {
+    let path = std::env::var_os("APPIMAGE")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or(UpdateError::NotInAppImage)?;
+    replace_appimage_at(&path, appimage)
+}
+
+fn replace_appimage_at(path: &Path, appimage: &[u8]) -> Result<(), UpdateError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or(UpdateError::NoAppImageDir)?;
+    let tmp = parent.join(".rustman-appimage-update.tmp");
+    let result: Result<(), UpdateError> = (|| {
+        std::fs::write(&tmp, appimage)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        }
+        verify_binary(&tmp)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Refuses anything that doesn't start like an ELF, Mach-O or PE binary.
 fn verify_binary(path: &Path) -> Result<(), UpdateError> {
     let bytes = std::fs::read(path)?;
@@ -157,6 +191,56 @@ mod tests {
         let out = Scratch::new("missing");
         let err = extract_binary(&tarball("rustman/README", b"hi"), &out.0).unwrap_err();
         assert_eq!(err.to_string(), "'rustman' not found in archive");
+    }
+
+    /// A directory of the test's own under the temp dir, removed on drop.
+    struct ScratchDir(std::path::PathBuf);
+
+    impl ScratchDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("rustman-update-dir-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn an_appimage_replaces_the_file_and_stays_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = ScratchDir::new("appimage");
+        let path = dir.0.join("Rustman-linux-x86_64.AppImage");
+        std::fs::write(&path, b"old appimage").unwrap();
+
+        replace_appimage_at(&path, b"\x7fELFnew appimage").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x7fELFnew appimage");
+        assert_ne!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        assert!(!dir.0.join(".rustman-appimage-update.tmp").exists());
+    }
+
+    #[test]
+    fn a_non_elf_appimage_is_refused_and_leaves_the_old_file() {
+        let dir = ScratchDir::new("appimage-bad");
+        let path = dir.0.join("Rustman-linux-x86_64.AppImage");
+        std::fs::write(&path, b"old appimage").unwrap();
+
+        let err = replace_appimage_at(&path, b"<html>").unwrap_err();
+
+        assert!(matches!(err, UpdateError::NotABinary(_)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"old appimage");
+        assert!(!dir.0.join(".rustman-appimage-update.tmp").exists());
     }
 
     #[test]

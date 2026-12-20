@@ -51,6 +51,10 @@ pub fn restart() -> Result<Infallible, String> {
 /// `/proc/self/exe` still names the old, unlinked inode and appends
 /// `" (deleted)"`; the new binary sits at the path without it.
 fn installed_exe() -> std::io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(appimage));
+    }
     let exe = std::env::current_exe()?;
     Ok(if cfg!(target_os = "linux") {
         strip_deleted_suffix(exe)

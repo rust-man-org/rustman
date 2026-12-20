@@ -13,11 +13,21 @@ const LATEST_RELEASE_API: &str =
 
 /// The archive type the updater installs. The macOS release also uploads a
 /// DMG whose name holds the same platform token, so the name alone can't
-/// pick the right asset.
-#[cfg(not(target_os = "windows"))]
-const ASSET_EXTENSION: &str = ".tar.gz";
-#[cfg(target_os = "windows")]
-const ASSET_EXTENSION: &str = ".zip";
+/// pick the right asset. A Linux build running from an `AppImage` replaces the
+/// `AppImage` file instead (`APPIMAGE` is set by the `AppImage` runtime).
+fn asset_extension() -> &'static str {
+    if cfg!(target_os = "windows") {
+        ".zip"
+    } else if cfg!(target_os = "linux") && running_as_appimage() {
+        ".AppImage"
+    } else {
+        ".tar.gz"
+    }
+}
+
+fn running_as_appimage() -> bool {
+    std::env::var_os("APPIMAGE").is_some_and(|path| !path.is_empty())
+}
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -60,7 +70,7 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
     if !version_gt(&latest, current) {
         return Ok(None);
     }
-    let archive = pick_asset(&release.assets, &latest, target, ASSET_EXTENSION)?;
+    let archive = pick_asset(&release.assets, &latest, target, asset_extension())?;
     let checksums = release
         .assets
         .iter()
@@ -96,7 +106,15 @@ pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String
         let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES).await?;
         verify(&archive, &asset.name, &checksums)?;
     }
-    tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
+    let appimage = asset.name.ends_with(".AppImage");
+    tokio::task::spawn_blocking(move || {
+        if appimage {
+            archive::replace_appimage(&archive)
+        } else {
+            archive::replace_running_binary(&archive)
+        }
+    })
+    .await??;
     Ok(update.version.clone())
 }
 
@@ -330,6 +348,8 @@ mod tests {
             "rustman-cli-aarch64-windows.zip",
             "rustman-linux-x86_64.tar.gz",
             "rustman-linux-aarch64.tar.gz",
+            "Rustman-linux-x86_64.AppImage",
+            "Rustman-linux-aarch64.AppImage",
             "Rustman-macos-universal.tar.gz",
             "rustman-windows-x86_64.zip",
             "rustman-windows-aarch64.zip",
@@ -338,6 +358,12 @@ mod tests {
         for (target, extension, app) in [
             ("linux-x86_64", ".tar.gz", "rustman-linux-x86_64.tar.gz"),
             ("linux-aarch64", ".tar.gz", "rustman-linux-aarch64.tar.gz"),
+            ("linux-x86_64", ".AppImage", "Rustman-linux-x86_64.AppImage"),
+            (
+                "linux-aarch64",
+                ".AppImage",
+                "Rustman-linux-aarch64.AppImage",
+            ),
             (
                 "macos-universal",
                 ".tar.gz",
