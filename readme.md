@@ -78,7 +78,8 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **cURL export.** Ctrl/Cmd+E copies the request as a cURL command, with `{{variables}}` filled in, or kept as written with **Keep {{variables}}**.
 - **Postman.** Import v2.0 and v2.1 collections with their folders, auth (inherited auth too), text and XML bodies, URL-encoded and form-data bodies with file fields, and disabled rows. Export a collection as Postman v2.1, or as Rustman JSON, which imports back without loss. **Include secrets** in the export dialog is off by default: passwords, tokens, API keys, cookies and credential headers are left out of the file, and `{{variables}}` are always kept.
 - **OpenAPI.** Import a JSON or YAML spec from the file picker.
-- **From a URL.** Import an OpenAPI spec, Postman collection or Rustman export from a URL, with a header for specs behind auth and `{{variables}}` from the active environment. The collection remembers where it came from: **Refresh** on it fetches it again, shows what would be added, changed and removed, and updates it in place, so open tabs, unsaved edits and the secrets you set stay.
+- **Bruno.** Import a classic `.bru` project folder, an OpenCollection YAML project, a single-file Bruno JSON export, or a standalone `.bru` request. Folders, collection and folder auth and headers, environments, query and path params, and JSON, XML, GraphQL, form and multipart bodies come across. Bruno's JavaScript scripts and tests are skipped with a warning, since Rustman uses its own scripting engine.
+- **From a URL.** Import an OpenAPI spec, Postman collection, single-file Bruno export or Rustman export from a URL, with a header for specs behind auth and `{{variables}}` from the active environment. The collection remembers where it came from: **Refresh** on it fetches it again, shows what would be added, changed and removed, and updates it in place, so open tabs, unsaved edits and the secrets you set stay.
 - Import errors and warnings name the item at fault. Importing a collection you already have asks whether to replace it, skip it or import a copy.
 
 ### Collections, history and Git
@@ -150,7 +151,7 @@ target/release/rustman-cli run api.postman_collection.json --var base_url=https:
 1 request, 1 failed
 ```
 
-- `SOURCE` is a collection file (Rustman or Postman), or the name or id of a collection saved in the app.
+- `SOURCE` is a collection file (Rustman, Postman, OpenAPI, HTTPie or Bruno), a Bruno project directory, or the name or id of a collection saved in the app.
 - `--env <NAME>` fills in `{{variables}}` from a saved environment, and `--var KEY=VALUE` sets one on top; repeat it as needed.
 - `--request <NAME>` sends only the requests with that name or id.
 - Pre-request and test scripts run, plus the app's global scripts for a saved collection. What one request's scripts set, the next one reads. `--no-scripts` turns them off.
