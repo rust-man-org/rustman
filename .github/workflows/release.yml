@@ -337,6 +337,47 @@ jobs:
           Compress-Archive -Path target\release\rustman.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
           Compress-Archive -Path target\release\rustman-cli.exe -DestinationPath rustman-cli-${{ matrix.arch }}-windows.zip
 
+      # Same role as packaging/linux on the Linux jobs: the zip stays the
+      # updater asset; setup.exe gives Start Menu / uninstall for first install.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $isccPaths = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          function Find-Iscc {
+            $isccPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (Find-Iscc) { exit 0 }
+          # Pin the compiler and verify its hash instead of trusting the
+          # latest installer or a community package on each runner.
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          $sha256 = "A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C"
+          $installer = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne $sha256) {
+            throw "Inno Setup installer checksum mismatch"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Inno Setup install failed with exit code $($proc.ExitCode)" }
+          if (-not (Find-Iscc)) { throw "ISCC.exe not found after Inno Setup install" }
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found after Inno Setup install" }
+          & $iscc "/DMyAppVersion=$env:VERSION" "/DMyArch=$env:ARCH" packaging\windows\rustman.iss
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -344,6 +385,7 @@ jobs:
           files: |
             rustman-windows-${{ matrix.arch }}.zip
             rustman-cli-${{ matrix.arch }}-windows.zip
+            dist/Rustman-${{ needs.prepare.outputs.version }}-setup-${{ matrix.arch }}.exe
 
   # ── Checksums the in-app updater verifies downloads against ──────────────────
   checksums:
@@ -362,7 +404,8 @@ jobs:
           set -euo pipefail
           mkdir assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
-            --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg'
+            --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg' \
+            --pattern '*-setup-*.exe'
           (cd assets && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
 
