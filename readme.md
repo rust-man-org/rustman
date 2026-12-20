@@ -8,16 +8,17 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 
 ---
 
-## What's new in 0.4.0
+## What's new in 0.4.1
 
-0.4.0 is the UI overhaul.
+0.4.1 adds collection import from a URL and Bruno, Linux AppImage builds, a Windows setup installer, a reworked undo and fixes for the last data-loss bugs.
 
-- **A new interface.** Underline tabs, one URL field with the method inside it, the response status, time and size in the response tab bar, a grouped command palette, and Settings as a page with eight themes.
-- **About 115 bugs fixed**, from cURL paste and Postman import to Git and data safety.
-- **Faster requests and history.** Opening a request or a history entry took 1–3 s. It now takes a few milliseconds.
-- **Saving in the background.** With a 5 MB request open, autosave froze the window for about 0.1 s. It now takes about 1 ms, and quitting always writes the latest changes first.
-- **Safer Git.** Tokens and passwords stay out of commits, and a branch switch, pull or restore no longer throws away your edits.
-- **`rustman-cli run`**, a command line runner for collections ([#19](https://github.com/rust-man-org/rustman/issues/19)).
+- **Import from a URL, and refresh it.** Import an OpenAPI, Postman, single-file Bruno or Rustman collection from a URL, with a header and `{{variables}}` from the active environment. **Refresh** re-fetches it and shows what would change before updating in place ([#67](https://github.com/rust-man-org/rustman/issues/67)).
+- **Bruno import.** Import a classic `.bru` project folder, an OpenCollection YAML project, a single-file Bruno JSON export or a standalone `.bru` request. Folders, auth, headers, environments and bodies come across ([#78](https://github.com/rust-man-org/rustman/pull/78)).
+- **Better OpenAPI and Swagger import.** Bodies, params, tag folders, servers as environments and security schemes mapped to auth, for OpenAPI 3 and Swagger 2 ([#75](https://github.com/rust-man-org/rustman/issues/75)).
+- **Linux AppImage.** Release downloads include `Rustman-linux-x86_64.AppImage` and `Rustman-linux-aarch64.AppImage`, with the icon and desktop entry inside. The in-app updater replaces the AppImage file in place ([#77](https://github.com/rust-man-org/rustman/issues/77)).
+- **Windows setup installer.** Release downloads include `Rustman-*-setup-x86_64.exe` and `Rustman-*-setup-aarch64.exe`, with Start Menu and uninstall entries, next to the zip.
+- **Reworked undo, log file, script console and data-loss fixes.** See the release notes for the full list.
+- **`rustman-cli run`** ships with every release and runs Bruno project directories too ([#19](https://github.com/rust-man-org/rustman/issues/19)).
 
 ## Free, and staying that way
 
@@ -52,7 +53,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Interface
 
 - **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview, no Electron, no JavaScript runtime.
-- **The 0.4.0 layout.** Underline tabs, one URL field with the method inside it, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
+- **The layout.** Underline tabs, one URL field with the method inside it, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
@@ -77,7 +78,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **cURL import.** Paste a command into the URL bar, or press Ctrl/Cmd+I to import one from the clipboard. "Copy as cURL" from Chrome, Firefox and Edge works in its bash, Windows cmd and PowerShell forms. Anything that can't be imported, such as a `-d @file` body, `-k`, digest auth or a proxy, is listed in a note rather than dropped. HTTPie commands import the same way.
 - **cURL export.** Ctrl/Cmd+E copies the request as a cURL command, with `{{variables}}` filled in, or kept as written with **Keep {{variables}}**.
 - **Postman.** Import v2.0 and v2.1 collections with their folders, auth (inherited auth too), text and XML bodies, URL-encoded and form-data bodies with file fields, and disabled rows. Export a collection as Postman v2.1, or as Rustman JSON, which imports back without loss. **Include secrets** in the export dialog is off by default: passwords, tokens, API keys, cookies and credential headers are left out of the file, and `{{variables}}` are always kept.
-- **OpenAPI.** Import a JSON or YAML spec from the file picker.
+- **OpenAPI.** Import an OpenAPI 3 or Swagger 2 spec (JSON or YAML) from the file picker or a URL. Bodies, params, tag folders, servers as environments and security schemes come across; unsupported auth is listed in a warning.
 - **Bruno.** Import a classic `.bru` project folder, an OpenCollection YAML project, a single-file Bruno JSON export, or a standalone `.bru` request. Folders, collection and folder auth and headers, environments, query and path params, and JSON, XML, GraphQL, form and multipart bodies come across. Bruno's JavaScript scripts and tests are skipped with a warning, since Rustman uses its own scripting engine.
 - **From a URL.** Import an OpenAPI spec, Postman collection, single-file Bruno export or Rustman export from a URL, with a header for specs behind auth and `{{variables}}` from the active environment. The collection remembers where it came from: **Refresh** on it fetches it again, shows what would be added, changed and removed, and updates it in place, so open tabs, unsaved edits and the secrets you set stay.
 - Import errors and warnings name the item at fault. Importing a collection you already have asks whether to replace it, skip it or import a copy.
@@ -112,7 +113,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
+Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Running from an AppImage replaces the AppImage file itself; the other builds swap the binary. Package-manager builds leave the updater out (see [Build from source](#build-from-source)).
 
 ## Scripting
 
@@ -137,7 +138,7 @@ Full grammar, built-ins, limits, and a copy-pasteable **LLM prompt** that writes
 
 `rustman-cli run` sends every request in a collection, in the order the app lists them, and prints one line per request. It is meant for scripts and CI.
 
-Each release ships it as `rustman-cli-<arch>-<os>` next to the app downloads. To build it yourself:
+Each release ships it next to the app downloads as `rustman-cli-<arch>-linux.tar.gz`, `rustman-cli-universal-macos.tar.gz` and `rustman-cli-<arch>-windows.zip`. To build it yourself:
 
 ```sh
 cargo build --release -p rustman-cli
@@ -158,8 +159,6 @@ target/release/rustman-cli run api.postman_collection.json --var base_url=https:
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `rustman-cli --help` lists everything.
 - A request fails when no response came back, its status is 400 or more, or a test failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
-The CLI isn't in the release archives yet; build it from source as above.
-
 ## What works and what does not
 
 A few things are still missing.
@@ -179,12 +178,15 @@ Grab the latest build from the [releases page](https://github.com/rust-man-org/r
 | macOS (Apple Silicon + Intel) | `Rustman-macos-universal.dmg` |
 | Windows x86_64 | `Rustman-*-setup-x86_64.exe` or `rustman-windows-x86_64.zip` |
 | Windows arm64 | `Rustman-*-setup-aarch64.exe` or `rustman-windows-aarch64.zip` |
-| Linux x86_64 | `rustman-linux-x86_64.tar.gz` |
-| Linux arm64 | `rustman-linux-aarch64.tar.gz` |
+| Linux x86_64 | `Rustman-linux-x86_64.AppImage` or `rustman-linux-x86_64.tar.gz` |
+| Linux arm64 | `Rustman-linux-aarch64.AppImage` or `rustman-linux-aarch64.tar.gz` |
+| CLI (Linux) | `rustman-cli-<arch>-linux.tar.gz` |
+| CLI (macOS) | `rustman-cli-universal-macos.tar.gz` |
+| CLI (Windows) | `rustman-cli-<arch>-windows.zip` |
 
 From 0.4.0 on, each release also has a `SHA256SUMS` file for checking the downloads.
 
-The Windows setup.exe installs the binary with Start Menu and uninstall entries (`packaging/windows/rustman.iss`). The zip is still what the in-app updater downloads. The Linux archive holds the binary, its icon and desktop entry, and `install-desktop-entry.sh`, which installs the last two for your user so the app shows its own icon. The binary has no WebKitGTK, GTK or PDF runtime dependency. HTML responses show as readable text, and PDFs as a binary-response summary.
+The Windows setup.exe installs the binary with Start Menu and uninstall entries (`packaging/windows/rustman.iss`). The zip is still what the in-app updater downloads. The Linux AppImage holds the binary, icon, desktop entry and `libz`; make it executable and run it (it needs FUSE 2, or `--appimage-extract-and-run` where FUSE is unavailable). The tarball holds the binary, its icon and desktop entry, and `install-desktop-entry.sh`, which installs the last two for your user so the app shows its own icon. The binary has no WebKitGTK, GTK or PDF runtime dependency. HTML responses show as readable text, and PDFs as a binary-response summary.
 
 ### Debian
 
@@ -238,6 +240,8 @@ ISCC.exe packaging\windows\rustman.iss
 ```
 
 The setup lands in `dist/`. Pass `/DMyAppVersion=…` and `/DMyArch=…` to override the defaults in the script.
+
+On Linux, after a release build, `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` for the host x86_64 or aarch64 (or set `ARCH`) with pinned, checksum-verified AppImage tools.
 
 ### Development
 

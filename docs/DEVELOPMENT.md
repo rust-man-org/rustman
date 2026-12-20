@@ -10,6 +10,7 @@ You need Rust 1.88 or newer: the code is edition 2024 and uses let chains, and s
 
 - `cargo build --release` builds the app at `target/release/rustman`. A plain `cargo build` in the root builds only the app package.
 - `cargo build --release -p rustman-cli` builds the command line runner at `target/release/rustman-cli`.
+- `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` from the release binary with pinned, SHA-256-checked appimagetool 1.9.1 and type2-runtime 20251108.
 - `cargo run` for day to day work.
 
 For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates.
@@ -115,7 +116,7 @@ The other integration suites are `rustman-store/tests/` (storage, workspace, dat
 
 ### CI and lints
 
-`.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64, checks the `--no-default-features` build, runs the tests in both feature sets, and lints. The lint policy:
+`.github/workflows/ci-iced.yml` builds the release app and AppImage on Linux x86_64 and aarch64, checks the `--no-default-features` build, runs the tests in both feature sets, and lints. The lint policy:
 
 - Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
 - The app package doesn't opt into `[workspace.lints]` yet. Workspace-wide fmt and clippy run in CI as information only (`continue-on-error`) until it does.
@@ -152,7 +153,7 @@ Streaming the rest of an oversized body to disk and viewing it in windows is not
 
 ### Release profile
 
-The release profile uses `opt-level = 'z'`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics.
+The release profile uses `opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics.
 
 ### Not leaking the URL in errors
 
@@ -187,8 +188,10 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | WebSocket | works | A `ws://` or `wss://` URL switches the panel to WebSocket mode. Events stream in over a subscription per connected tab; binary frames show as size and hex; the list keeps the newest 1,000 messages. The URL comes back with the session, but the connection doesn't. |
 | Import cURL | works | Shell splitting for bash, Windows cmd and PowerShell, option grammar and flag handling in `rustman-formats` (`curl/`). Pasted into the URL bar, or Ctrl/Cmd+I from the clipboard. Unsupported options are reported as notes. Unit and fuzz tested. |
 | Import HTTPie | works | Detected from the URL bar like cURL. |
-| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. Scripts (JavaScript) and collection variables are not imported. |
-| Import OpenAPI | works, partial | JSON or YAML, both offered by the file picker. No security scheme to auth mapping. |
+| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. Scripts (JavaScript) are not imported; collection variables import as an environment. |
+| Import OpenAPI | works | OpenAPI 3 and Swagger 2, JSON or YAML, from the file picker or a URL. Bodies, path/query/header params, tag folders, servers as environments, form and multipart fields, and security schemes mapped to Bearer, Basic or API key (OAuth2/OpenID as Bearer). Unsupported schemes are listed in a warning. |
+| Import Bruno | works | Classic `.bru` project folders, OpenCollection YAML projects, single-file Bruno JSON exports and standalone `.bru` requests. Folders, collection and folder auth and headers, environments, query and path params, and JSON, XML, GraphQL, form and multipart bodies. JavaScript scripts and tests are skipped with a warning. Directory walks skip symlinks and cap reads at 32 MiB. |
+| Import from URL | works | OpenAPI, Postman, single-file Bruno and Rustman collections from a URL, with a header and `{{variables}}` from the active environment. Collections remember their source and can be refreshed in place. |
 | Export cURL | works | Method, URL, headers, cookies, body, and every auth type, shell escaped, in a copyable dialog. `{{variables}}` filled in by default, or kept. A GET with a body stays a GET; a GraphQL body is exported compiled, with the Content-Type the app sends. |
 | Export Postman v2.1 | works, lossy | Folders, params (disabled ones too), headers, auth, and bodies. Cookie auth goes out as a `Cookie` header. Scripts are not exported. Secrets are left out unless "Include secrets" is on. |
 | Export Rustman JSON | works | Lossless; one collection or all of them. Same "Include secrets" switch. |
@@ -196,8 +199,9 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Git identity | works | Settings → Git override, else the repo's resolved git config. No hardcoded fallback. |
 | Pre-request and test scripts | works | `rustman_core::script::prepare` and `run_tests` run the global script, then the request's own, through the `rustman-script` `Engine`, and apply the effects (`SetHeader`, `SetBody`, `SetEnv`, `Test`, `Log`). Variables are expanded after the pre-request scripts. Results and the Console show in the Tests tab. |
 | Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, and AES-256-GCM. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops, no user-defined functions, no regex. |
-| Command line runner | works | `rustman-cli run`; see the crate table. Not in the release archives yet. |
-| Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
+| Command line runner | works | `rustman-cli run`; see the crate table. Ships in the release archives as `rustman-cli-<arch>-<os>`, and reads collection files, Bruno project directories or a saved collection. |
+| Linux AppImage | works | `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` for x86_64 and aarch64 with the desktop entry (without `TryExec`), icon and `libz`, using pinned appimagetool 1.9.1 and type2-runtime 20251108 checked by SHA-256. |
+| Self update | works | Checks GitHub releases, verifies the archive or AppImage against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace` (or renames a new AppImage over `APPIMAGE`), then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
 
@@ -222,7 +226,7 @@ Browser capture is the harder half: open a browser from the app, record what it 
 
 ### 3. More import and export
 
-Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export. An in-app collection runner can reuse the CLI's loop.
+HAR import, and HAR or OpenAPI export. An in-app collection runner can reuse the CLI's loop.
 
 ### 4. Variable scopes
 
