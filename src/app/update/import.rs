@@ -25,6 +25,8 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_collection_file()
         }
 
+        ImportMsg::ImportEnvironmentFile => pick_environment_file(),
+
         ImportMsg::ImportCollectionFolder => {
             state.import_dialog_open = false;
             pick_bruno_folder()
@@ -105,13 +107,21 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
 
 fn add(state: &mut AppState, outcome: ImportOutcome) {
     outcome.log_warnings();
+    let mut env_added = 0usize;
+    let mut env_skipped = 0usize;
     for mut env in outcome.environments {
         if state.environments.iter().any(|e| e.name == env.name) {
+            env_skipped += 1;
             continue;
         }
         env.is_active = state.environments.is_empty();
         state.write(vec![Change::PutEnvironment(env.clone())]);
         state.environments.push(env);
+        env_added += 1;
+    }
+    if outcome.collections.is_empty() {
+        state.status_message = Some(environment_import_summary(env_added, env_skipped, &outcome.warnings));
+        return;
     }
     clash::add(state, outcome.collections, 0, outcome.warnings);
 }
@@ -179,6 +189,36 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
     Some((collection.name.clone(), json))
 }
 
+fn pick_environment_file() -> Task<Message> {
+    Task::perform(
+        async {
+            let file = rfd::AsyncFileDialog::new()
+                .add_filter("Postman or Bruno environment", &["json", "bru"])
+                .set_title("Import environment (Postman or Bruno)")
+                .pick_file()
+                .await?;
+            let name = file.file_name();
+            let limit = crate::consts::IMPORT_FILE_LIMIT;
+            Some(match crate::services::files::read_capped(file.path(), limit).await {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    tokio::task::spawn_blocking(move || {
+                        crate::services::import::import_environment(&text, Some(&name))
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("Import task failed: {e}")))
+                }
+                Err(e) => Err(e.describe(&name, limit)),
+            })
+        },
+        |outcome| match outcome {
+            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
 fn pick_collection_file() -> Task<Message> {
     Task::perform(
         async {
@@ -229,6 +269,24 @@ fn pick_bruno_folder() -> Task<Message> {
 
 /// Warnings listed in the import summary; the rest are counted.
 const WARNINGS_LISTED: usize = 3;
+
+/// "Imported environment Development" or why nothing was added.
+fn environment_import_summary(added: usize, skipped: usize, warnings: &[String]) -> String {
+    let mut summary = match (added, skipped) {
+        (0, 0) => "No variables in that file".to_owned(),
+        (0, 1) => "Environment not imported — one with the same name already exists".to_owned(),
+        (0, _) => format!("Environment not imported — {skipped} with the same name already exist"),
+        (1, _) => "Imported environment".to_owned(),
+        (n, _) => format!("Imported {n} environments"),
+    };
+    if warnings.is_empty() {
+        return summary;
+    }
+    let s = if warnings.len() == 1 { "" } else { "s" };
+    let _ = write!(summary, " · {} warning{s}: ", warnings.len());
+    summary.push_str(&rustman_core::text::listed(warnings, WARNINGS_LISTED));
+    summary
+}
 
 /// "Imported 12 requests · 2 warnings: …", naming what didn't carry over.
 fn import_summary(requests: usize, warnings: &[String]) -> String {
@@ -314,9 +372,24 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 
 #[cfg(test)]
 mod tests {
-    use super::{import_summary, write_atomically};
+    use super::{environment_import_summary, import_summary, write_atomically};
     use crate::services::import::ImportOutcome;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn the_environment_import_summary_describes_what_happened() {
+        assert_eq!(environment_import_summary(1, 0, &[]), "Imported environment");
+        assert_eq!(environment_import_summary(2, 0, &[]), "Imported 2 environments");
+        assert_eq!(
+            environment_import_summary(0, 1, &[]),
+            "Environment not imported — one with the same name already exists"
+        );
+        assert_eq!(environment_import_summary(0, 0, &[]), "No variables in that file");
+        assert!(
+            environment_import_summary(1, 0, &["secret omitted".into()])
+                .contains("1 warning")
+        );
+    }
 
     #[test]
     fn the_import_summary_names_what_did_not_carry_over() {
@@ -374,6 +447,41 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let _ = crate::app::update::update(&mut state, crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)));
         assert!(state.status_message.as_deref().is_some_and(|m| m.contains("1 warning")));
+    }
+
+    #[test]
+    fn a_postman_environment_file_imports_from_the_environments_panel() {
+        let postman_env = r#"{"name":"Staging","values":[{"key":"host","value":"https://staging.example"}]}"#;
+        let outcome = crate::services::import::import_environment(postman_env, None).expect("valid Postman environment");
+        let dir = TempDir::new("postman-env-file");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
+        );
+        assert_eq!(state.environments.len(), 1);
+        assert_eq!(state.environments[0].name, "Staging");
+        assert!(state.status_message.as_deref().is_some_and(|m| m.contains("Imported environment")));
+    }
+
+    #[test]
+    fn importing_an_environment_with_a_duplicate_name_is_skipped() {
+        let bru = "vars {\n  api: https://api.example.com\n}\n";
+        let outcome =
+            crate::services::import::import_environment(bru, Some("Staging.bru")).expect("valid Bruno environment");
+        let dir = TempDir::new("env-duplicate-name");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let import = |state: &mut crate::app::AppState, outcome: ImportOutcome| {
+            let _ = crate::app::update::update(
+                state,
+                crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
+            );
+        };
+        import(&mut state, outcome.clone());
+        assert_eq!(state.environments.len(), 1);
+        import(&mut state, outcome);
+        assert_eq!(state.environments.len(), 1);
+        assert!(state.status_message.as_deref().is_some_and(|m| m.contains("same name already exists")));
     }
 
     #[test]

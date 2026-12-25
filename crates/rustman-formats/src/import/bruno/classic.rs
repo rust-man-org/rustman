@@ -3,6 +3,8 @@
 
 use serde::Deserialize;
 
+use rustman_core::domain::environment::AppEnvironment;
+
 use super::bru::{parse_bru, parse_env_bru};
 use super::model::{
     BrunoAuth, BrunoCollection, TreeBuilder, file_stem, is_ignored_path, normalize_path,
@@ -96,6 +98,40 @@ fn apply_collection_bru(col: &mut BrunoCollection, content: &str) {
     if doc.has_scripts_or_tests() {
         col.skipped_scripts += 1;
     }
+}
+
+/// Imports a standalone Bruno environment file (`vars { }` only).
+pub fn import_standalone_env_bru(text: &str, default_name: &str) -> Result<ImportOutcome, String> {
+    let doc = parse_bru(text);
+    if doc.http_block().is_some() {
+        return Err("this looks like a Bruno request file, not an environment".to_owned());
+    }
+    if doc.kv_blocks.get("vars").is_none_or(|e| e.is_empty()) {
+        return Err("not a Bruno environment file (missing vars block)".to_owned());
+    }
+    let parsed = parse_env_bru(default_name, text);
+    let mut env = AppEnvironment {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: parsed.name,
+        variables: parsed.variables,
+        is_active: false,
+    };
+    let mut warnings = Vec::new();
+    if !parsed.secret_names.is_empty() {
+        for secret in &parsed.secret_names {
+            env.variables.entry(secret.clone()).or_default();
+        }
+        warnings.push(format!(
+            "Environment \"{}\" has secret variable(s) ({}) whose values are not stored in Bruno files; imported as empty",
+            env.name,
+            parsed.secret_names.join(", ")
+        ));
+    }
+    Ok(ImportOutcome {
+        environments: vec![env],
+        warnings,
+        ..ImportOutcome::default()
+    })
 }
 
 /// Imports a standalone `.bru` request file into a single-request collection.

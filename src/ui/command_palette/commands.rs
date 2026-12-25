@@ -43,7 +43,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 23] = [
+pub static COMMANDS: [Command; 24] = [
     suggested(command("New Tab", Some("T"), icons::plus, || Message::Request(RequestMsg::NewTab))),
     command("Send Request", Some("Enter"), icons::send, || Message::Request(RequestMsg::Send)),
     command("Save Request", Some("S"), icons::check, || Message::Request(RequestMsg::SaveRequest)),
@@ -62,6 +62,12 @@ pub static COMMANDS: [Command; 23] = [
     command("Import Bruno Folder", None, icons::folder, || {
         Message::Import(ImportMsg::ImportCollectionFolder)
     }),
+    command(
+        "Import Environment From File",
+        None,
+        icons::environments,
+        || Message::Import(ImportMsg::ImportEnvironmentFile),
+    ),
     command("Export All Collections", None, icons::export, || Message::Import(ImportMsg::ExportAllCollections)),
     command("New Collection", None, icons::folder_plus, || Message::Sidebar(SidebarMsg::NewCollection)),
     command("New Environment", None, icons::environments, || Message::Sidebar(SidebarMsg::EnvironmentCreated)),

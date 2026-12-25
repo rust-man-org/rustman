@@ -347,7 +347,10 @@ fn variables(list: Option<&Value>) -> Vec<(String, String)> {
     list.and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|v| !v.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|v| {
+            !v.get("disabled").and_then(Value::as_bool).unwrap_or(false)
+                && v.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+        })
         .filter_map(|v| {
             let key = v
                 .get("key")
@@ -384,6 +387,59 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
         warnings,
         ..ImportOutcome::default()
     })
+}
+
+#[derive(Deserialize)]
+struct PostmanEnvironmentFile {
+    #[serde(default)]
+    name: String,
+    values: Option<Value>,
+    /// Older exports sometimes used `variable` instead of `values`.
+    variable: Option<Value>,
+}
+
+/// A Postman environment or globals export (`.postman_environment.json`).
+/// When `fallback_name` is set and the file's `name` is empty, that name is used.
+pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
+    import_environment_named(json, "Imported")
+}
+
+pub(crate) fn import_environment_named(json: &str, fallback_name: &str) -> Result<ImportOutcome, String> {
+    let file: PostmanEnvironmentFile =
+        serde_json::from_str(json).map_err(|e| format!("Invalid Postman environment JSON: {e}"))?;
+    let pairs = variables(file.values.as_ref().or(file.variable.as_ref()));
+    let name = file.name.trim();
+    if name.is_empty() && pairs.is_empty() {
+        return Err("Postman environment has no name and no variables".to_owned());
+    }
+    Ok(ImportOutcome {
+        environments: vec![AppEnvironment {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: if name.is_empty() {
+                fallback_name.to_owned()
+            } else {
+                name.to_owned()
+            },
+            variables: pairs.into_iter().collect(),
+            is_active: false,
+        }],
+        ..ImportOutcome::default()
+    })
+}
+
+/// Whether the start of a JSON file looks like a Postman environment export,
+/// not a collection.
+pub fn sniff_environment(head: &str) -> bool {
+    if head.contains("_postman_variable_scope") && head.contains("environment") {
+        return true;
+    }
+    if head.contains("_postman_variable_scope") && head.contains("globals") {
+        return true;
+    }
+    head.contains("\"values\"")
+        && !head.contains("\"item\"")
+        && !head.contains("_postman_id")
+        && !head.contains("getpostman.com")
 }
 
 /// The collection a parsed file describes, plus warnings about what it
@@ -1231,6 +1287,21 @@ mod import_export_tests {
         );
         let outcome = import(r#"{"info": {"name": "c"}, "item": [], "variable": {}}"#).unwrap();
         assert!(outcome.environments.is_empty());
+    }
+
+    #[test]
+    fn environment_exports_read_values_and_legacy_variable() {
+        let values = import_environment(
+            r#"{"name": "Dev", "values": [{"key": "a", "value": "1", "enabled": false}]}"#,
+        )
+        .unwrap();
+        assert!(values.environments[0].variables.is_empty());
+
+        let legacy = import_environment(
+            r#"{"name": "Legacy", "variable": [{"key": "host", "value": "https://x.io"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.environments[0].variables["host"], "https://x.io");
     }
 
     #[test]

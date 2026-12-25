@@ -11,6 +11,7 @@ mod opencollection;
 #[cfg(test)]
 mod tests;
 
+pub use classic::import_standalone_env_bru;
 pub use fs::import_bruno_dir;
 
 use super::ImportOutcome;
