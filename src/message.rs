@@ -578,6 +578,8 @@ pub enum ClashChoice {
 pub enum ImportMsg {
     /// Pick a collection file (Postman, Bruno, OpenAPI, HTTPie or Rustman) to import.
     ImportCollectionFile,
+    /// Pick a Postman environment export or Bruno environment `.bru` file.
+    ImportEnvironmentFile,
     /// Pick a Bruno project folder to import.
     ImportCollectionFolder,
     OpenExportDialog(String),

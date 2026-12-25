@@ -7,7 +7,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 use crate::app::AppState;
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::KeyValue;
-use crate::message::{Message, SidebarMsg};
+use crate::message::{ImportMsg, Message, SidebarMsg};
 use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
@@ -52,12 +52,16 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
     let new = button_with_icon(t, icons::plus(), "New", Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
+    let import = button_with_icon(t, icons::import(), "Import", Variant::Ghost, Size::Regular)
+        .on_press(Message::Import(ImportMsg::ImportEnvironmentFile));
     container(
         row![
             text("Environments").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
+            import,
             new,
         ]
+        .spacing(SPACE_XS)
         .align_y(Alignment::Center),
     )
     .height(TAB_STRIP_HEIGHT - HAIRLINE)
@@ -285,15 +289,23 @@ fn variable_row<'a>(
 fn empty_state<'a>(t: &'static Tokens) -> Element<'a, Message> {
     let create = button_with_icon(t, icons::plus(), "Create an environment", Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
+    let import = button_with_icon(
+        t,
+        icons::import(),
+        "Import from Postman or Bruno",
+        Variant::Secondary,
+        Size::Regular,
+    )
+    .on_press(Message::Import(ImportMsg::ImportEnvironmentFile));
     container(
         column![
             text("No environments yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.")
+            text("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies. Import a Postman environment export or a Bruno environment file.")
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),
             Space::new().height(SPACE_XS),
-            create,
+            row![create, import].spacing(SPACE_XS),
         ]
         .spacing(SPACE_XS),
     )

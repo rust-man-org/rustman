@@ -2,6 +2,7 @@
 //! HTTPie exports and Rustman's own format, plus pasted HTTPie commands.
 
 pub mod bruno;
+mod environment;
 pub mod httpie;
 pub mod httpie_export;
 pub mod postman;
@@ -142,6 +143,11 @@ pub fn native_import(json: &str) -> Result<Vec<ImportedCollection>, String> {
 /// A collection file in any supported format: see [`FormatRegistry::import`].
 pub fn import_collection(text: &str) -> Result<ImportOutcome, String> {
     FormatRegistry::standard().import(text)
+}
+
+/// A Postman environment/globals export or a Bruno environment `.bru` file.
+pub fn import_environment(text: &str, file_name: Option<&str>) -> Result<ImportOutcome, String> {
+    environment::import_environment(text, file_name)
 }
 
 /// [`import_collection`] without its warnings, which are logged instead.
