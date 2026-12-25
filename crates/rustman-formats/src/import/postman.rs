@@ -26,6 +26,8 @@ struct PostmanCollection {
     auth: Option<PostmanAuth>,
     /// The collection's variables, read by [`variables`].
     variable: Option<Value>,
+    /// The collection's scripts, read by [`has_scripts`].
+    event: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -56,17 +58,21 @@ struct RawItem {
     request: Option<Value>,
     /// A folder's auth. A request's auth lives inside `request`.
     auth: Option<Value>,
+    /// The item's scripts, read by [`has_scripts`].
+    event: Option<Value>,
 }
 
 struct PostmanFolder {
     name: String,
     item: Vec<PostmanItem>,
     auth: Option<PostmanAuth>,
+    has_scripts: bool,
 }
 
 struct PostmanRequestItem {
     name: String,
     request: PostmanRequest,
+    has_scripts: bool,
 }
 
 /// Why an entry of an `item` list can't be imported. `serde_json` appends the
@@ -109,7 +115,9 @@ impl TryFrom<RawItem> for PostmanItem {
             item,
             request,
             auth,
+            event,
         } = raw;
+        let has_scripts = has_scripts(event.as_ref());
         if let Some(item) = item {
             let auth = auth
                 .map(serde_json::from_value)
@@ -118,7 +126,12 @@ impl TryFrom<RawItem> for PostmanItem {
                     name: name.clone(),
                     reason,
                 })?;
-            return Ok(Self::Folder(Box::new(PostmanFolder { name, item, auth })));
+            return Ok(Self::Folder(Box::new(PostmanFolder {
+                name,
+                item,
+                auth,
+                has_scripts,
+            })));
         }
         let request = match request {
             // Both schema versions allow the short form `"request": "<url>"`.
@@ -132,6 +145,7 @@ impl TryFrom<RawItem> for PostmanItem {
         Ok(Self::Request(Box::new(PostmanRequestItem {
             name,
             request,
+            has_scripts,
         })))
     }
 }
@@ -359,6 +373,22 @@ fn variables(list: Option<&Value>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether an `event` list holds any code. Postman writes events with an
+/// empty script for items that never had one, so those don't count.
+fn has_scripts(events: Option<&Value>) -> bool {
+    let is_code = |line: &str| !line.trim().is_empty();
+    events
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|event| event.get("script")?.get("exec"))
+        .any(|exec| match exec {
+            Value::String(code) => is_code(code),
+            Value::Array(lines) => lines.iter().filter_map(Value::as_str).any(is_code),
+            _ => false,
+        })
+}
+
 // ── Import ────────────────────────────────────────────────────────────────────
 
 /// A v2.0 or v2.1 collection file, with warnings for what it held that
@@ -393,6 +423,7 @@ fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
     let mut importer = Importer {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
+        skipped_scripts: usize::from(has_scripts(file.event.as_ref())),
     };
     let root_auth = importer.auth(file.auth.as_ref(), &Auth::None, &collection.name);
     // Folders become groups, so the imported tree matches what the user sees
@@ -402,6 +433,12 @@ fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
         auth: &root_auth,
     };
     let (requests, groups) = importer.items(root, &file.item);
+    if importer.skipped_scripts > 0 {
+        importer.warnings.push(format!(
+            "Skipped Postman JavaScript scripts/tests on {} item(s) (Rustman uses its own scripting engine)",
+            importer.skipped_scripts
+        ));
+    }
     let converted = ImportedCollection {
         collection,
         requests,
@@ -415,6 +452,8 @@ fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
 struct Importer {
     collection_id: String,
     warnings: Vec<String>,
+    /// How many items had scripts, the collection itself included.
+    skipped_scripts: usize,
 }
 
 /// Where converted items attach, and the auth they inherit from there.
@@ -450,6 +489,7 @@ impl Importer {
         folder: &PostmanFolder,
         sort_order: i64,
     ) -> ImportedGroup {
+        self.skipped_scripts += usize::from(folder.has_scripts);
         let id = uuid::Uuid::new_v4().to_string();
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
         let inside = Parent {
@@ -474,6 +514,7 @@ impl Importer {
         item: &PostmanRequestItem,
         sort_order: i64,
     ) -> SavedRequest {
+        self.skipped_scripts += usize::from(item.has_scripts);
         let r = &item.request;
         // The group id is what places the request inside its folder: the
         // tree is rebuilt from it after the import is saved.
@@ -1987,5 +2028,59 @@ mod import_export_tests {
             outcome.warnings,
             ["\"Find\" uses PROPFIND, which Rustman can't send, so it was imported as GET"]
         );
+    }
+
+    #[test]
+    fn scripts_are_skipped_with_one_warning_counting_their_items() {
+        let outcome = import(
+            r#"{
+                "info": {"name": "Scripted"},
+                "event": [{"listen": "prerequest", "script": {"exec": ["pm.globals.set('a', 1);"]}}],
+                "item": [
+                    {"name": "Folder", "event": [{"listen": "test", "script": {"exec": "pm.test('ok');"}}], "item": [
+                        {"name": "Both", "request": "https://example.invalid", "event": [
+                            {"listen": "prerequest", "script": {"exec": ["", "let a = 1;"]}},
+                            {"listen": "test", "script": {"exec": ["pm.test('ok');"]}}
+                        ]}
+                    ]},
+                    {"name": "Plain", "request": "https://example.invalid"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.collections[0].all_requests().len(), 2);
+        assert_eq!(
+            outcome.warnings,
+            [
+                "Skipped Postman JavaScript scripts/tests on 3 item(s) (Rustman uses its own scripting engine)"
+            ]
+        );
+    }
+
+    /// Postman writes empty script blocks for items that never had a script.
+    #[test]
+    fn blank_or_malformed_events_import_without_a_warning() {
+        for event in [
+            "null",
+            "[]",
+            r#""junk""#,
+            r#"[null, {}, {"script": null}, {"script": {}}, {"script": {"exec": [1]}}]"#,
+            r#"[{"listen": "test", "script": {"exec": []}}]"#,
+            r#"[{"listen": "test", "script": {"exec": ["", "  "]}}]"#,
+            r#"[{"listen": "test", "script": {"exec": " \n"}}]"#,
+        ] {
+            let outcome = import(&format!(
+                r#"{{"info": {{"name": "c"}}, "event": {event}, "item": [
+                    {{"name": "r", "request": "https://example.invalid", "event": {event}}}
+                ]}}"#
+            ))
+            .unwrap();
+            assert_eq!(outcome.collections[0].requests.len(), 1, "{event}");
+            assert!(
+                outcome.warnings.is_empty(),
+                "{event}: {:?}",
+                outcome.warnings
+            );
+        }
     }
 }
