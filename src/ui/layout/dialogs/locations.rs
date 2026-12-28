@@ -22,6 +22,9 @@ use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
 
 /// One level of nesting in the location list.
 const INDENT: f32 = ICON_LG + SPACE_XS;
+/// Tallest the location list grows before it scrolls, so a long tree never
+/// pushes the dialog past the window and its footer buttons out of view.
+const LOCATION_LIST_HEIGHT: f32 = 220.0;
 
 /// The location picker's search field, when it has one.
 struct Search<'a> {
@@ -237,7 +240,10 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             background: Some(Background::Color(t.on_raised.border)),
             ..Default::default()
         });
-        content = content.push(scroll::vertical(t, list).height(Length::Shrink)).push(Space::new().height(SPACE_XS)).push(divider);
+        let scrolled = container(scroll::vertical(t, list).height(Length::Shrink))
+            .width(Length::Fill)
+            .max_height(LOCATION_LIST_HEIGHT);
+        content = content.push(scrolled).push(Space::new().height(SPACE_XS)).push(divider);
     }
     panel(t, content.push(new)).padding([SPACE_XS + HAIRLINE, HAIRLINE]).into()
 }
