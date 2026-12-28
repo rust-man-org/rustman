@@ -958,6 +958,7 @@ pub struct SyncPayload {
 pub enum SaveDialogMsg {
     Close,
     NameChanged(String),
+    SearchChanged(String),
     ParentSelected(String),
     ToggleNewCollection,
     NewCollectionNameChanged(String),

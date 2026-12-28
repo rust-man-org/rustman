@@ -22,6 +22,11 @@ pub fn folder_name_input_id() -> iced::widget::Id {
     iced::widget::Id::new("folder-dialog-name")
 }
 
+/// Widget id of the Save dialog's name field, focused and selected on open.
+pub fn save_name_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("save-dialog-name")
+}
+
 /// The tree row a rename applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenameTarget {
@@ -183,6 +188,8 @@ pub struct SaveDialog {
     pub parent: Option<String>,
     /// The name typed into the inline "New collection" row while it is open.
     pub new_collection: Option<String>,
+    /// Filter text for the location picker.
+    pub search: String,
 }
 
 /// The header's "New folder" dialog: a name and where the folder goes.

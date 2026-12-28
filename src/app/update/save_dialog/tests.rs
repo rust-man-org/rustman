@@ -106,6 +106,18 @@ fn a_tab_whose_collection_is_gone_asks_where_to_save() {
 }
 
 #[test]
+fn searching_the_location_picker_does_not_change_where_it_saves() {
+    let (mut state, _dir) = app();
+    new_tab_with_url(&mut state, "https://api.example.com/users");
+    send(&mut state, Message::Request(RequestMsg::SaveRequest));
+    dialog(&mut state, SaveDialogMsg::SearchChanged("oth".into()));
+    assert_eq!(state.save_dialog.as_ref().unwrap().search, "oth");
+    dialog(&mut state, SaveDialogMsg::ParentSelected("other".into()));
+    dialog(&mut state, SaveDialogMsg::Confirm);
+    assert_eq!(saved_in(&state, "other"), [("https://api.example.com/users".to_owned(), None)]);
+}
+
+#[test]
 fn a_saved_tab_saves_in_place_keeping_its_folder_and_order() {
     let (mut state, _dir) = app();
     let folder = Group::new("api".into(), true, "Users".into(), 0);
