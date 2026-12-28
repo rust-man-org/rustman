@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 use crate::app::AppState;
 use crate::domain::group::Group;
 use crate::message::{FolderDialogMsg, Message, SaveDialogMsg, SidebarMsg};
-use crate::state::sidebar::folder_name_input_id;
+use crate::state::sidebar::{folder_name_input_id, save_name_input_id};
 use crate::ui::components::Surface;
 use crate::ui::components::{field, scroll};
 use crate::ui::icons;
@@ -23,12 +23,20 @@ use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
 /// One level of nesting in the location list.
 const INDENT: f32 = ICON_LG + SPACE_XS;
 
+/// The location picker's search field, when it has one.
+struct Search<'a> {
+    text: &'a str,
+    changed: fn(String) -> Message,
+}
+
 /// What a location picker shows checked and what its rows send.
 struct Picker<'a> {
     /// The checked collection or folder; ids are unique across both.
     checked: Option<&'a str>,
     /// The inline "New collection" name while that row is open.
     new_collection: Option<&'a str>,
+    /// Filters the collections and folders by name.
+    search: Option<Search<'a>>,
     pick: fn(String) -> Message,
     toggle_new: Message,
     name_new: fn(String) -> Message,
@@ -55,12 +63,16 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     .align_y(Alignment::Center);
     let send = Message::SaveDialog;
     let name = name_field(t, "Request name", &dialog.name)
-        .id("save-dialog-name")
+        .id(save_name_input_id())
         .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
         .on_submit(send(SaveDialogMsg::Confirm));
     let picker = Picker {
         checked: dialog.new_collection.is_none().then_some(dialog.parent.as_deref()).flatten(),
         new_collection: dialog.new_collection.as_deref(),
+        search: Some(Search {
+            text: &dialog.search,
+            changed: |s| Message::SaveDialog(SaveDialogMsg::SearchChanged(s)),
+        }),
         pick: |id| Message::SaveDialog(SaveDialogMsg::ParentSelected(id)),
         toggle_new: send(SaveDialogMsg::ToggleNewCollection),
         name_new: |s| Message::SaveDialog(SaveDialogMsg::NewCollectionNameChanged(s)),
@@ -110,6 +122,7 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
     let picker = Picker {
         checked: dialog.new_collection.is_none().then_some(dialog.parent.as_deref()).flatten(),
         new_collection: dialog.new_collection.as_deref(),
+        search: None,
         pick: |id| Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::ParentSelected(id))),
         toggle_new: send(FolderDialogMsg::NewCollectionToggled),
         name_new: |s| Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::NewCollectionNameChanged(s))),
@@ -153,12 +166,28 @@ pub(super) fn name_field<'a>(t: &'a Tokens, placeholder: &'a str, value: &'a str
 }
 
 /// Collections and their folders as a short tree, then "New collection".
+/// A search query keeps matching rows and the parents leading to them.
 fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Element<'a, Message> {
-    let mut list = column![];
+    let query = picker.search.as_ref().map_or_else(String::new, |s| s.text.trim().to_lowercase());
+    let tree = Tree { state, t, picker: &picker, query };
+    let mut list: iced::widget::Column<'a, Message> = column![];
+    let mut shown = 0usize;
     for collection in &state.collections {
+        let matched = name_matches(&collection.name, &tree.query);
+        if !matched && !folders_match(&state.groups, &collection.id, true, &tree.query) {
+            continue;
+        }
+        shown += 1;
         let checked = picker.checked == Some(collection.id.as_str());
         list = list.push(location(t, &collection.name, 0, checked, (picker.pick)(collection.id.clone())));
-        list = folders(state, t, &picker, list, &collection.id, true, 1);
+        list = tree.folders(list, &collection.id, true, 1, matched);
+    }
+    if !tree.query.is_empty() && shown == 0 {
+        let empty: Element<'a, Message> =
+            container(text("No collections or folders match").size(TEXT_MD).color(t.on_raised.text_muted))
+                .padding([SPACE_MD, SPACE_LG])
+                .into();
+        list = list.push(empty);
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
         let input = text_input("Collection name", typed)
@@ -188,6 +217,21 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
         )
     };
     let mut content = column![];
+    if let Some(search) = &picker.search {
+        let input = text_input("Search for folder", search.text)
+            .on_input(search.changed)
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .style(move |_, s| field::field_on(t, s, Surface::Raised))
+            .icon(iced::widget::text_input::Icon {
+                font: icons::ICON_FONT,
+                code_point: '\u{e151}',
+                size: Some(iced::Pixels(ICON_MD)),
+                spacing: SPACE_MD,
+                side: iced::widget::text_input::Side::Left,
+            });
+        content = content.push(container(input).padding([SPACE_XS, HAIRLINE]));
+    }
     if !state.collections.is_empty() {
         let divider = container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| container::Style {
             background: Some(Background::Color(t.on_raised.border)),
@@ -198,29 +242,59 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
     panel(t, content.push(new)).padding([SPACE_XS + HAIRLINE, HAIRLINE]).into()
 }
 
-/// The folders under `parent`, sorted as in the sidebar, each followed by
-/// its own folders.
-fn folders<'a>(
-    state: &'a AppState,
-    t: &'a Tokens,
-    picker: &Picker<'a>,
-    mut list: iced::widget::Column<'a, Message>,
-    parent: &str,
-    parent_is_collection: bool,
-    depth: usize,
-) -> iced::widget::Column<'a, Message> {
-    let mut children: Vec<&'a Group> = state
-        .groups
+/// Whether `name` contains `query`, which is already lowercased; an empty
+/// query matches everything.
+fn name_matches(name: &str, query: &str) -> bool {
+    query.is_empty() || name.to_lowercase().contains(query)
+}
+
+/// Whether any folder under `parent` matches `query`.
+fn folders_match(groups: &[Group], parent: &str, parent_is_collection: bool, query: &str) -> bool {
+    groups
         .iter()
         .filter(|g| g.parent_id == parent && g.parent_is_collection == parent_is_collection)
-        .collect();
-    children.sort_by_key(|g| g.sort_order);
-    for group in children {
-        let checked = picker.checked == Some(group.id.as_str());
-        list = list.push(location(t, &group.name, depth, checked, (picker.pick)(group.id.clone())));
-        list = folders(state, t, picker, list, &group.id, false, depth + 1);
+        .any(|g| name_matches(&g.name, query) || folders_match(groups, &g.id, false, query))
+}
+
+/// The location tree while it is built: the search query and the picker's
+/// message builders.
+struct Tree<'a, 'p> {
+    state: &'a AppState,
+    t: &'a Tokens,
+    picker: &'p Picker<'a>,
+    query: String,
+}
+
+impl<'a> Tree<'a, '_> {
+    /// The folders under `parent`, sorted as in the sidebar, each followed
+    /// by its own folders. `show_all` keeps every folder under a row that
+    /// matched.
+    fn folders(
+        &self,
+        mut list: iced::widget::Column<'a, Message>,
+        parent: &str,
+        parent_is_collection: bool,
+        depth: usize,
+        show_all: bool,
+    ) -> iced::widget::Column<'a, Message> {
+        let (state, t, picker) = (self.state, self.t, self.picker);
+        let mut children: Vec<&'a Group> = state
+            .groups
+            .iter()
+            .filter(|g| g.parent_id == parent && g.parent_is_collection == parent_is_collection)
+            .collect();
+        children.sort_by_key(|g| g.sort_order);
+        for group in children {
+            let matched = show_all || name_matches(&group.name, &self.query);
+            if !matched && !folders_match(&state.groups, &group.id, false, &self.query) {
+                continue;
+            }
+            let checked = picker.checked == Some(group.id.as_str());
+            list = list.push(location(t, &group.name, depth, checked, (picker.pick)(group.id.clone())));
+            list = self.folders(list, &group.id, false, depth + 1, matched);
+        }
+        list
     }
-    list
 }
 
 /// A row's leading icon, centered in the 16 px box the rows align on.
@@ -283,4 +357,26 @@ fn location_button<'a>(
             }
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_names_case_insensitively() {
+        assert!(name_matches("Users", "users"));
+        assert!(name_matches("Users", ""));
+        assert!(!name_matches("Users", "orders"));
+    }
+
+    #[test]
+    fn a_matching_folder_is_found_through_its_parents() {
+        let outer = Group::new("api".into(), true, "Admin".into(), 0);
+        let inner = Group::new(outer.id.clone(), false, "Users".into(), 0);
+        let groups = vec![outer, inner];
+        assert!(folders_match(&groups, "api", true, "users"), "nested folder");
+        assert!(folders_match(&groups, "api", true, "admin"), "top folder");
+        assert!(!folders_match(&groups, "api", true, "billing"));
+    }
 }

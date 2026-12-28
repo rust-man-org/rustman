@@ -7,7 +7,7 @@ use iced::Task;
 use crate::app::AppState;
 use crate::app::request_ops::{Placement, current_placement, save_request};
 use crate::message::{Message, SaveDialogMsg};
-use crate::state::sidebar::SaveDialog;
+use crate::state::sidebar::{SaveDialog, save_name_input_id};
 
 use super::sidebar::{NEW_COLLECTION, new_collection};
 
@@ -24,8 +24,13 @@ pub(super) fn save(state: &mut AppState) -> Task<Message> {
         name,
         parent: None,
         new_collection: state.collections.is_empty().then(String::new),
+        search: String::new(),
     });
-    Task::none()
+    let id = save_name_input_id();
+    Task::batch([
+        iced::widget::operation::focus(id.clone()),
+        iced::widget::operation::select_all(id),
+    ])
 }
 
 pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> {
@@ -38,6 +43,7 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
     match msg {
         SaveDialogMsg::Close => state.save_dialog = None,
         SaveDialogMsg::NameChanged(name) => dialog.name = name,
+        SaveDialogMsg::SearchChanged(search) => dialog.search = search,
         SaveDialogMsg::ParentSelected(id) => {
             dialog.parent = Some(id);
             dialog.new_collection = None;
