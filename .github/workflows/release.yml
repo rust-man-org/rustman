@@ -94,7 +94,9 @@ jobs:
           # The app has no WebKit/GTK/pdfium dependency, so the same source
           # builds natively on both runner architectures — no cross toolchain
           # or emulation.
-          - runner: ubuntu-latest
+          # Pin to 24.04 so the binary's glibc floor matches Ubuntu 24.04;
+          # ubuntu-latest has moved to a newer glibc that older distros lack.
+          - runner: ubuntu-24.04
             arch: x86_64
           - runner: ubuntu-24.04-arm
             arch: aarch64
