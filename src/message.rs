@@ -565,6 +565,9 @@ pub enum RequestMsg {
     /// By tab id: an index would point at another tab once an earlier
     /// close lands.
     CloseTab(String),
+    /// Close a tab from the open-tabs menu, keeping the menu open so several
+    /// tabs can be closed in a row.
+    CloseTabFromMenu(String),
     CloseCurrentTab,
     ConfirmCloseTab,
     CancelCloseTab,
