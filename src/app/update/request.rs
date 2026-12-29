@@ -1052,16 +1052,36 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::CloseTab(id) => {
             request_close(state, id);
+            if state.tabs.shows_start() {
+                state.chrome.open_menu = None;
+            }
+            return Task::none();
+        }
+        RequestMsg::CloseTabFromMenu(id) => {
+            if state.chrome.open_menu == Some(crate::message::MenuId::OpenTabs) {
+                state.chrome.keep_tabs_menu_open = true;
+            }
+            request_close(state, id);
+            if state.tabs.shows_start() {
+                state.chrome.open_menu = None;
+            }
             return Task::none();
         }
         RequestMsg::CloseCurrentTab => {
             let id = state.tabs.active_tab().id.clone();
             request_close(state, id);
+            if state.tabs.shows_start() {
+                state.chrome.open_menu = None;
+            }
             return Task::none();
         }
         RequestMsg::ConfirmCloseTab => {
             if let Some(id) = state.close_confirm_tab.take() {
                 state.tabs.close(&id);
+                if state.tabs.shows_start() {
+                    state.chrome.open_menu = None;
+                    state.chrome.keep_tabs_menu_open = false;
+                }
             }
             return Task::none();
         }
@@ -3819,6 +3839,35 @@ mod close_tab_tests {
             let _ = handle(&mut state, RequestMsg::CloseTab(before[1].clone()));
         }
         assert_eq!(ids(&state), [before[0].clone(), before[2].clone()]);
+    }
+
+    #[test]
+    fn closing_from_the_open_tabs_menu_keeps_the_menu_open() {
+        let dir = TempDir::new("close-from-menu");
+        let (mut state, before) = three_tabs(&dir);
+        state.chrome.open_menu = Some(crate::message::MenuId::OpenTabs);
+        let _ = handle(&mut state, RequestMsg::CloseTabFromMenu(before[1].clone()));
+        assert_eq!(ids(&state), [before[0].clone(), before[2].clone()]);
+        let _ = crate::app::update::update(&mut state, Message::App(AppMsg::MenuDismissed));
+        assert_eq!(
+            state.chrome.open_menu,
+            Some(crate::message::MenuId::OpenTabs),
+            "the menu stays open after closing a tab from it"
+        );
+        let _ = crate::app::update::update(&mut state, Message::App(AppMsg::MenuDismissed));
+        assert_eq!(state.chrome.open_menu, None, "a later outside click closes it");
+    }
+
+    #[test]
+    fn closing_the_last_tab_from_the_menu_also_closes_the_menu() {
+        let dir = TempDir::new("close-last-from-menu");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let id = ids(&state)[0].clone();
+        state.chrome.open_menu = Some(crate::message::MenuId::OpenTabs);
+        let _ = handle(&mut state, RequestMsg::CloseTabFromMenu(id));
+        let _ = crate::app::update::update(&mut state, Message::App(AppMsg::MenuDismissed));
+        assert!(state.tabs.shows_start());
+        assert_eq!(state.chrome.open_menu, None);
     }
 }
 

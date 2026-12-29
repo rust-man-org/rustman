@@ -29,6 +29,9 @@ pub(crate) use boot::data_dir;
 #[derive(Debug, Default)]
 pub struct Chrome {
     pub open_menu: Option<crate::message::MenuId>,
+    /// A close action inside the open-tabs menu asked for the menu to stay
+    /// open when its click also publishes `MenuDismissed`.
+    pub keep_tabs_menu_open: bool,
     pub maximized: bool,
     /// The window's logical size, once known.
     pub window: Option<iced::Size>,

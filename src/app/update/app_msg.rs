@@ -388,12 +388,18 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         }
         AppMsg::MenuToggled(menu) => {
             state.chrome.open_menu = (state.chrome.open_menu != Some(menu)).then_some(menu);
+            state.chrome.keep_tabs_menu_open = false;
             if state.chrome.open_menu != Some(crate::message::MenuId::UndefinedVariable) {
                 state.chrome.variable_menu_name = None;
             }
         }
         AppMsg::MenuDismissed => {
-            state.chrome.open_menu = None;
+            if state.chrome.keep_tabs_menu_open && !state.tabs.shows_start() {
+                state.chrome.keep_tabs_menu_open = false;
+            } else {
+                state.chrome.keep_tabs_menu_open = false;
+                state.chrome.open_menu = None;
+            }
             state.chrome.variable_menu_name = None;
             state.chrome.url_hover_x = None;
         }

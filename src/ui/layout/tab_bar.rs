@@ -363,7 +363,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 /// row's select button, so pressing it closes the tab without switching to it.
 fn menu_close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
     button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
-        .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
+        .on_press(Message::Request(RequestMsg::CloseTabFromMenu(id.to_owned())))
         .width(CONTROL_SM)
         .height(CONTROL_SM)
         .padding(0)
