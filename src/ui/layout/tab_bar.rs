@@ -19,8 +19,8 @@ use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::method_column;
 use crate::ui::theme::{
-    CONTROL_MD, HAIRLINE, ICON_LG, mono, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_MD, CONTROL_SM, HAIRLINE, ICON_LG, mono, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
 use crate::ui::widgets::font::text;
@@ -42,6 +42,9 @@ const SEARCH_WIDTH: f32 = 220.0;
 /// Below this window width the tab-strip search collapses to an icon.
 const SEARCH_COLLAPSE_BELOW: f32 = 1100.0;
 const MENU_WIDTH: f32 = 400.0;
+/// Tallest the open-tabs menu grows before it scrolls, so a long tab list
+/// stays inside the window instead of covering it and clipping.
+const MENU_MAX_HEIGHT: f32 = 360.0;
 
 /// What a tab is called: a saved request's name, else its URL without the
 /// scheme (which is the same on every tab), else its title.
@@ -342,10 +345,11 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                     .lead(method)
                     .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
                     .checked(i == state.tabs.active)
+                    .trailing(menu_close_button(&tab.id, t))
                     .into()
             })
             .collect();
-        menu::panel(t, entries, MENU_WIDTH)
+        menu::panel_scrollable(t, entries, MENU_WIDTH, MENU_MAX_HEIGHT)
     });
     tooltip(
         t,
@@ -353,6 +357,32 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         "All open tabs",
         None,
     )
+}
+
+/// The close button at the end of an open-tabs menu row. It sits inside the
+/// row's select button, so pressing it closes the tab without switching to it.
+fn menu_close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
+    button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
+        .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
+        .width(CONTROL_SM)
+        .height(CONTROL_SM)
+        .padding(0)
+        .style(move |_, status| {
+            let hovered = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: hovered.then_some(Background::Color(t.on_raised.hover)),
+                text_color: if hovered { t.text } else { t.on_raised.text_muted },
+                border: Border {
+                    radius: RADIUS_XS.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
 }
 
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {

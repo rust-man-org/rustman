@@ -41,6 +41,7 @@ pub struct Item<'a, M> {
     font: Option<Font>,
     lead: Option<Element<'a, M>>,
     dot: Option<Color>,
+    trailing: Option<Element<'a, M>>,
 }
 
 impl<'a, M> Item<'a, M> {
@@ -55,6 +56,7 @@ impl<'a, M> Item<'a, M> {
             font: None,
             lead: None,
             dot: None,
+            trailing: None,
         }
     }
 
@@ -67,6 +69,12 @@ impl<'a, M> Item<'a, M> {
     /// A status dot at the end of the row (unsaved changes).
     pub fn dot(mut self, color: Option<Color>) -> Self {
         self.dot = color;
+        self
+    }
+
+    /// A custom element at the end of the row (for example a close button).
+    pub fn trailing(mut self, trailing: impl Into<Element<'a, M>>) -> Self {
+        self.trailing = Some(trailing.into());
         self
     }
 
@@ -193,6 +201,9 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
     if item.checked {
         let check: Text<'a> = crate::ui::icons::check().size(TEXT_SM).color(t.accent_text);
         content = content.push(check);
+    }
+    if let Some(trailing) = item.trailing {
+        content = content.push(trailing);
     }
     button(container(content).center_y(Length::Fill))
         .on_press(item.on_select)
