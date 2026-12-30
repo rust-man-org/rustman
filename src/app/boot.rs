@@ -25,9 +25,7 @@ pub(crate) fn data_dir() -> PathBuf {
         .join("rustman")
 }
 
-pub(crate) fn init() -> (AppState, Task<Message>) {
-    let state = load(data_dir());
-
+pub(crate) fn start(state: AppState) -> (AppState, Task<Message>) {
     #[cfg(feature = "self-update")]
     let update_task = Task::perform(crate::services::update::check(env!("CARGO_PKG_VERSION")), |res| match res {
         Ok(opt) => Message::Update(crate::message::UpdateMsg::Checked(Ok(opt))),

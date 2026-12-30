@@ -69,6 +69,8 @@ pub struct WindowPrefs {
     pub request_width: Option<f32>,
     /// Request pane height when stacked, in px.
     pub request_height: Option<f32>,
+    /// Last normal (non-maximized) window size, in logical px.
+    pub window_size: Option<Size>,
 }
 
 impl WindowPrefs {
@@ -79,6 +81,7 @@ impl WindowPrefs {
             system_title_bar: false,
             request_width: Some(crate::ui::theme::REQUEST_PANE.width),
             request_height: Some(crate::ui::theme::REQUEST_PANE.height),
+            window_size: None,
         }
     }
 }
@@ -629,11 +632,22 @@ pub const APP_ID: &str = "io.github.animeshchaudhri.rustman";
 /// The window's size on first open.
 pub const WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
 
-pub fn run() -> iced::Result {
+/// Saved or reported sizes smaller than this are ignored.
+pub(crate) const MIN_WINDOW_SIZE: Size = Size::new(400.0, 300.0);
+
+pub(crate) fn valid_window_size(width: f32, height: f32) -> Option<Size> {
+    (width.is_finite()
+        && height.is_finite()
+        && width >= MIN_WINDOW_SIZE.width
+        && height >= MIN_WINDOW_SIZE.height)
+        .then_some(Size::new(width, height))
+}
+
+pub(crate) fn window_settings(state: &AppState) -> iced::window::Settings {
     // The app draws its own title row. macOS keeps native decorations so
     // the traffic lights stay, with the title bar hidden behind the content.
-    let window = iced::window::Settings {
-        size: WINDOW_SIZE,
+    iced::window::Settings {
+        size: state.window_prefs.window_size.unwrap_or(WINDOW_SIZE),
         icon: app_icon(),
         decorations: cfg!(target_os = "macos"),
         #[cfg(target_os = "linux")]
@@ -648,8 +662,24 @@ pub fn run() -> iced::Result {
             fullsize_content_view: true,
         },
         ..iced::window::Settings::default()
-    };
-    iced::application(boot::init, update::update, view)
+    }
+}
+
+pub fn run() -> iced::Result {
+    let state = boot::load(boot::data_dir());
+    let window = window_settings(&state);
+    let initial = std::cell::RefCell::new(Some(state));
+    iced::application(
+        move || {
+            let state = initial
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| boot::load(boot::data_dir()));
+            boot::start(state)
+        },
+        update::update,
+        view,
+    )
         .title("Rustman")
         .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())

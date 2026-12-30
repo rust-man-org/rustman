@@ -36,6 +36,13 @@ pub(crate) fn persist_session(state: &mut AppState) {
 /// is on screen, and only Enter would otherwise store it.
 pub(crate) fn save_before_exit(state: &mut AppState) {
     super::update::finish_rename(state);
+    // A resize is only recorded once the async maximized check answers; if the
+    // window closes before that, record the last known normal size now.
+    if !state.chrome.maximized
+        && let Some(size) = state.chrome.window
+    {
+        crate::app::update::record_window_size(state, size);
+    }
     if state.session_dirty {
         persist_session(state);
     }
@@ -63,6 +70,8 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         system_title_bar: state.window_prefs.system_title_bar,
         request_width: state.window_prefs.request_width,
         request_height: state.window_prefs.request_height,
+        window_width: state.window_prefs.window_size.map(|s| s.width),
+        window_height: state.window_prefs.window_size.map(|s| s.height),
         ui_scale: state.ui_scale,
         default_timeout_ms: state.default_timeout_ms,
         global_pre_request_script: state.global_pre_request_editor.text(),
@@ -171,6 +180,10 @@ fn window_prefs(sess: &AppSession) -> crate::app::WindowPrefs {
             .request_height
             .filter(|h| h.is_finite())
             .or_else(|| migrated(crate::ui::theme::REFERENCE_PANES.height)),
+        window_size: sess
+            .window_width
+            .zip(sess.window_height)
+            .and_then(|(w, h)| crate::app::valid_window_size(w, h)),
     }
 }
 
@@ -263,6 +276,15 @@ mod round_trip_tests {
         send(&mut state, Message::Layout(LayoutMsg::ZoomIn));
         send(&mut state, Message::Layout(LayoutMsg::RequestPaneResized(600.0)));
         send(&mut state, Message::Layout(LayoutMsg::SidebarWidthChanged(321.0)));
+        let resized_window = iced::Size::new(1440.0, 900.0);
+        send(&mut state, Message::Window(crate::message::WindowMsg::Resized(resized_window)));
+        send(
+            &mut state,
+            Message::Window(crate::message::WindowMsg::MaximizedChanged {
+                maximized: false,
+                size: resized_window,
+            }),
+        );
         send(
             &mut state,
             Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::History)),
@@ -314,6 +336,7 @@ mod round_trip_tests {
         let prefs = restored.window_prefs;
         let resized = if restored.horizontal_layout { prefs.request_width } else { prefs.request_height };
         assert_eq!(resized, Some(600.0), "the drag lands on the current orientation");
+        assert_eq!(prefs.window_size, Some(resized_window));
         assert_eq!(restored.sidebar_width, 321.0);
         assert_eq!(restored.sidebar.panel, SidebarPanel::History);
         assert!(restored.sidebar.collapsed);
@@ -338,11 +361,14 @@ mod round_trip_tests {
             system_title_bar: true,
             request_width: Some(640.0),
             request_height: Some(280.0),
+            window_size: Some(iced::Size::new(1440.0, 900.0)),
         };
         let sess = AppSession {
             system_title_bar: saved.system_title_bar,
             request_width: saved.request_width,
             request_height: saved.request_height,
+            window_width: Some(1440.0),
+            window_height: Some(900.0),
             ..AppSession::default()
         };
         let json = serde_json::to_string(&sess).unwrap();
@@ -352,9 +378,152 @@ mod round_trip_tests {
     #[test]
     fn default_window_prefs_add_nothing_to_the_saved_session() {
         let json = serde_json::to_value(AppSession::default()).unwrap();
-        for key in ["system_title_bar", "request_width", "request_height"] {
+        for key in [
+            "system_title_bar",
+            "request_width",
+            "request_height",
+            "window_width",
+            "window_height",
+        ] {
             assert!(json.get(key).is_none(), "{key} must be skipped at its default");
         }
+    }
+
+    #[test]
+    fn window_size_survives_restart_and_sets_initial_window_settings() {
+        use crate::message::WindowMsg;
+
+        let dir = TempDir::new("window-size-restart");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(crate::app::window_settings(&state).size, crate::app::WINDOW_SIZE);
+
+        let size = iced::Size::new(1440.0, 900.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(size)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size }),
+        );
+        assert!(state.session_dirty, "resizing the window schedules a save");
+
+        save_before_exit(&mut state);
+        drop(state);
+
+        let restored = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(restored.window_prefs.window_size, Some(size));
+        assert_eq!(crate::app::window_settings(&restored).size, size);
+    }
+
+    #[test]
+    fn maximized_window_size_does_not_overwrite_normal_size() {
+        use crate::message::WindowMsg;
+
+        let dir = TempDir::new("window-size-maximized");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+
+        let normal = iced::Size::new(1360.0, 840.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(normal)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: normal }),
+        );
+        persist_session(&mut state);
+        assert!(!state.session_dirty);
+
+        let maximized = iced::Size::new(1920.0, 1080.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(maximized)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: true, size: maximized }),
+        );
+        assert!(state.chrome.maximized);
+        assert_eq!(state.chrome.window, Some(maximized));
+        assert_eq!(state.window_prefs.window_size, Some(normal));
+        assert!(!state.session_dirty);
+
+        save_before_exit(&mut state);
+        drop(state);
+
+        let restored = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(crate::app::window_settings(&restored).size, normal);
+    }
+
+    #[test]
+    fn invalid_saved_window_sizes_fall_back_to_default() {
+        use crate::message::WindowMsg;
+
+        let dir = TempDir::new("window-size-invalid");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let cases = [
+            (None, None),
+            (Some(1440.0), None),
+            (None, Some(900.0)),
+            (Some(0.0), Some(0.0)),
+            (Some(-100.0), Some(800.0)),
+            (Some(f32::NAN), Some(800.0)),
+            (Some(1280.0), Some(f32::INFINITY)),
+            (Some(100.0), Some(80.0)),
+            (Some(399.0), Some(300.0)),
+            (Some(400.0), Some(299.0)),
+        ];
+        for (window_width, window_height) in cases {
+            let sess = AppSession {
+                window_width,
+                window_height,
+                ..AppSession::default()
+            };
+            restore_settings(&mut state, &sess);
+            assert_eq!(state.window_prefs.window_size, None, "({window_width:?}, {window_height:?})");
+            assert_eq!(crate::app::window_settings(&state).size, crate::app::WINDOW_SIZE);
+        }
+
+        // A bogus runtime resize (e.g. Windows minimize reporting 0x0) must not
+        // clobber a previously recorded normal size.
+        let normal = iced::Size::new(1400.0, 860.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(normal)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: normal }),
+        );
+        let tiny = iced::Size::new(0.0, 0.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(tiny)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: tiny }),
+        );
+        assert_eq!(state.window_prefs.window_size, Some(normal));
+    }
+
+    #[test]
+    fn unchanged_window_size_events_do_not_dirty_session() {
+        use crate::message::WindowMsg;
+
+        let dir = TempDir::new("window-size-idle");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let default = crate::app::WINDOW_SIZE;
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(default)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: default }),
+        );
+        assert!(!state.session_dirty, "initial default size must not trigger autosave");
+
+        let resized = iced::Size::new(1500.0, 920.0);
+        let _ = crate::app::update::update(&mut state, Message::Window(WindowMsg::Resized(resized)));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: resized }),
+        );
+        assert!(state.session_dirty);
+        save_before_exit(&mut state);
+        drop(state);
+
+        let mut restored = crate::app::boot::load(dir.path().to_path_buf());
+        let _ = crate::app::update::update(&mut restored, Message::Window(WindowMsg::Resized(resized)));
+        let _ = crate::app::update::update(
+            &mut restored,
+            Message::Window(WindowMsg::MaximizedChanged { maximized: false, size: resized }),
+        );
+        assert!(!restored.session_dirty, "matching restored size must not trigger autosave");
     }
 
     #[test]

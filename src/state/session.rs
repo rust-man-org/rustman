@@ -50,6 +50,12 @@ pub struct AppSession {
     /// Request pane height when stacked, in px; absent means the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_height: Option<f32>,
+    /// Main window width in logical px; absent means the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_width: Option<f32>,
+    /// Main window height in logical px; absent means the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_height: Option<f32>,
     /// UI zoom (Ctrl +/-/0).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
@@ -208,5 +214,24 @@ mod tests {
         assert_eq!(session.sidebar_width, 200.0);
         assert_eq!(session.default_timeout_ms, 30_000);
         assert_eq!(session.git_user_name, None);
+        assert_eq!(session.window_width, None);
+        assert_eq!(session.window_height, None);
+    }
+
+    #[test]
+    fn window_size_fields_are_omitted_when_unset_and_round_trip_when_set() {
+        let default_json = serde_json::to_value(AppSession::default()).unwrap();
+        assert!(default_json.get("window_width").is_none());
+        assert!(default_json.get("window_height").is_none());
+
+        let sized = AppSession {
+            window_width: Some(1440.0),
+            window_height: Some(900.0),
+            ..AppSession::default()
+        };
+        let raw = serde_json::to_string(&sized).unwrap();
+        let back: AppSession = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.window_width, Some(1440.0));
+        assert_eq!(back.window_height, Some(900.0));
     }
 }

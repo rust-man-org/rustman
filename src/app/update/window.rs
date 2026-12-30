@@ -21,11 +21,16 @@ pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
             state.chrome.window = Some(size);
             let maximized = window::latest()
                 .and_then(window::is_maximized)
-                .map(|maximized| Message::Window(WindowMsg::MaximizedChanged(maximized)));
+                .map(move |maximized| {
+                    Message::Window(WindowMsg::MaximizedChanged { maximized, size })
+                });
             Task::batch([maximized, crate::ui::layout::reveal_active_tab(state)])
         }
-        WindowMsg::MaximizedChanged(maximized) => {
+        WindowMsg::MaximizedChanged { maximized, size } => {
             state.chrome.maximized = maximized;
+            if !maximized {
+                record_window_size(state, size);
+            }
             Task::none()
         }
         WindowMsg::SystemTitleBarToggled => {
@@ -34,6 +39,20 @@ pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
             decorations_toggle()
         }
     }
+}
+
+pub(crate) fn record_window_size(state: &mut AppState, size: iced::Size) {
+    let Some(valid) = crate::app::valid_window_size(size.width, size.height) else {
+        return;
+    };
+    if state.window_prefs.window_size == Some(valid)
+        || (state.window_prefs.window_size.is_none() && valid == crate::app::WINDOW_SIZE)
+    {
+        return;
+    }
+    state.window_prefs.window_size = Some(valid);
+    state.session_dirty = true;
+    state.session_changed_at = std::time::Instant::now();
 }
 
 /// Flip the window's native decorations (iced only exposes a toggle).
