@@ -1,12 +1,13 @@
 //! The custom title row: logo and name, the centered command search, the
-//! layout toggles, and the window controls. Empty space drags the window;
-//! a double click maximizes it.
+//! environment selector, the layout toggles, and the window controls. Empty
+//! space drags the window; a double click maximizes it.
 
 use iced::widget::{Space, button, container, mouse_area, row, svg};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{Message, PaletteMsg, RunnerMsg, SettingsMsg, SidebarMsg, WindowMsg};
+use crate::message::{MenuId, Message, PaletteMsg, RunnerMsg, SettingsMsg, SidebarMsg, WindowMsg};
+use crate::ui::components::env_menu::env_menu_compact;
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::Surface;
 use crate::ui::components::kbd::{KeyCap, kbd};
@@ -108,6 +109,13 @@ pub fn search_style(t: &Tokens, status: iced::widget::button::Status) -> iced::w
 }
 
 fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    let env = state.active_env();
+    let env_chip = env_menu_compact(
+        env,
+        &state.environments,
+        state.chrome.open_menu == Some(MenuId::Environment),
+        t,
+    );
     let layout_icon = if state.horizontal_layout { icons::columns() } else { icons::rows() };
     let toggles = row![
         tooltip(
@@ -134,10 +142,12 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
+    let cluster = row![env_chip, Space::new().width(SPACE_MD), toggles]
+        .align_y(Alignment::Center);
     #[cfg(target_os = "macos")]
-    return container(toggles).padding([0.0, SPACE_MD]).into();
+    return container(cluster).padding([0.0, SPACE_MD]).into();
     #[cfg(not(target_os = "macos"))]
-    row![toggles, Space::new().width(SPACE_MD), window_controls(state, t)]
+    row![cluster, Space::new().width(SPACE_MD), window_controls(state, t)]
         .align_y(Alignment::Center)
         .into()
 }

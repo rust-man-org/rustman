@@ -4,6 +4,7 @@
 pub mod auth_forms;
 pub mod button;
 pub mod card;
+pub mod env_menu;
 pub mod field;
 pub mod hover_box;
 pub mod icon_button;

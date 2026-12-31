@@ -1207,3 +1207,138 @@ mod completion_focus_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod env_chip_tests {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::{Id, Operation};
+    use iced::{Event, Pixels, Point, Rectangle, Size, mouse};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    use crate::app::AppState;
+    use crate::domain::environment::AppEnvironment;
+    use crate::message::{AppMsg, MenuId, Message, WindowMsg};
+    use crate::test_support::TempDir;
+    use crate::ui::theme::TAB_STRIP_HEIGHT;
+
+    #[derive(Default)]
+    struct Texts(Vec<(String, Rectangle)>);
+
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_owned(), bounds));
+        }
+    }
+
+    fn renderer() -> iced::Renderer {
+        iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::ui_font(),
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer")
+    }
+
+    fn text_bounds(state: &AppState, label: &str) -> Vec<Rectangle> {
+        let mut renderer = renderer();
+        let mut ui = UserInterface::build(
+            super::view(state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut texts = Texts::default();
+        ui.operate(&renderer, &mut texts);
+        texts
+            .0
+            .into_iter()
+            .filter(|(text, _)| text == label)
+            .map(|(_, bounds)| bounds)
+            .collect()
+    }
+
+    #[test]
+    fn the_environment_chip_lives_in_the_title_bar_and_falls_back_to_the_url_row() {
+        let dir = TempDir::new("env-chip");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
+        state.tabs.active_tab_mut().set_url("https://api.example.com/items".into());
+
+        let chips = text_bounds(&state, "No env");
+        assert_eq!(chips.len(), 1, "the chip renders once, not in both rows");
+        assert!(
+            chips[0].y < TAB_STRIP_HEIGHT,
+            "the chip is in the title bar: {:?}",
+            chips[0]
+        );
+
+        state.window_prefs.system_title_bar = true;
+        let chips = text_bounds(&state, "No env");
+        assert_eq!(chips.len(), 1, "the chip falls back to the URL row without a custom title bar");
+        assert!(
+            chips[0].y > TAB_STRIP_HEIGHT,
+            "the chip is below the tab strip in the URL row: {:?}",
+            chips[0]
+        );
+    }
+
+    #[test]
+    fn the_active_environment_name_shows_in_the_title_bar_chip() {
+        let dir = TempDir::new("env-chip-active");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
+        state.environments.push(AppEnvironment {
+            id: "staging".into(),
+            name: "Staging".into(),
+            variables: Vec::new(),
+            is_active: true,
+            color: None,
+            parent_id: None,
+        });
+
+        let labels = text_bounds(&state, "Staging");
+        assert_eq!(labels.len(), 1, "the active environment names the chip");
+        assert!(labels[0].y < TAB_STRIP_HEIGHT, "the chip is in the title bar: {:?}", labels[0]);
+        assert!(text_bounds(&state, "No env").is_empty());
+    }
+
+    #[test]
+    fn clicking_the_title_bar_chip_toggles_the_environment_menu_not_a_window_drag() {
+        let dir = TempDir::new("env-chip-click");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
+        let chip = text_bounds(&state, "No env").remove(0);
+        let at = Point::new(chip.x + chip.width / 2.0, chip.y + chip.height / 2.0);
+        let mut renderer = renderer();
+        let mut ui = UserInterface::build(
+            super::view(&state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[press, release],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::MenuToggled(MenuId::Environment)))),
+            "clicking the chip opens the environment menu: {messages:?}"
+        );
+        assert!(
+            !messages.iter().any(|m| matches!(m, Message::Window(WindowMsg::Drag))),
+            "the chip must not start a window drag: {messages:?}"
+        );
+    }
+}
