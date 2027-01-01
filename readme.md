@@ -272,6 +272,7 @@ cargo test --workspace
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, the workspace crates, the app's architecture, persistence and testing.
 - [rust-man-org.github.io/rustman/scripting.html](https://rust-man-org.github.io/rustman/scripting.html): the scripting reference, with worked examples and an LLM prompt you can copy.
+- [rust-man-org.github.io/rustman/mcp.html](https://rust-man-org.github.io/rustman/mcp.html): connecting an agent over MCP, with a prompt you can copy.
 - [rust-man-org.github.io/rustman/#roadmap](https://rust-man-org.github.io/rustman/#roadmap): what I am building next.
 
 ## Thanks

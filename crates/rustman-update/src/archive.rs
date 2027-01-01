@@ -182,8 +182,11 @@ fn extract_binary_capped(archive: &[u8], out: &Path, limit: u64) -> Result<(), U
     let result: Result<(), UpdateError> = (|| {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
         for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(archive_error)?;
-            if entry.name().rsplit(['/', '\\']).next() != Some(BIN_NAME) {
+            let entry = zip.by_index(i).map_err(archive_error)?;
+            let is_binary = entry
+                .name()
+                .is_ok_and(|name| name.rsplit(['/', '\\']).next() == Some(BIN_NAME));
+            if !is_binary {
                 continue;
             }
             let declared = entry.size();

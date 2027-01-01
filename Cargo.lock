@@ -4517,6 +4517,7 @@ dependencies = [
 [[package]]
 name = "rustman-engine"
 version = "0.1.2"
+source = "git+https://github.com/rust-man-org/rustman-engine?tag=v0.1.2#d1a6f84aad1653d14fd16d8ed24660f254212959"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

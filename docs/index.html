@@ -1017,6 +1017,7 @@
     <a href="#compare" class="nav-a">Compare</a>
     <a href="#roadmap" class="nav-a">Roadmap</a>
     <a href="scripting.html" class="nav-a">Docs</a>
+    <a href="mcp.html" class="nav-a">MCP</a>
     <a href="https://discord.gg/vfa8rKYzKG" class="nav-a" target="_blank" rel="noopener">Discord</a>
   </div>
   <a href="https://github.com/rust-man-org/rustman" class="nav-gh" target="_blank" rel="noopener">
@@ -1168,7 +1169,7 @@
             <div class="rm-item-t">Local MCP access</div>
             <span class="rm-chip ch-ship">Ships in releases</span>
           </div>
-          <div class="rm-item-d">Issue <a href="https://github.com/rust-man-org/rustman/issues/87">#87</a> asked for an agent-friendly way to edit requests without risking the whole workspace. Pair one writable collection in Settings → General → Agent access, launch <code>rustman mcp</code> from your client, and approve each draft before it opens. Nothing listens until you start pairing.</div>
+          <div class="rm-item-d">Issue <a href="https://github.com/rust-man-org/rustman/issues/87">#87</a> asked for an agent-friendly way to edit requests without risking the whole workspace. Rustman ships an MCP server in Rust: pair one writable collection in Settings → General → Agent access, launch <code>rustman mcp</code> from any MCP client, and approve each list or draft before it happens. SQLite stays the source of truth; the issue's plain-file storage remains open. <a href="mcp.html">Read the MCP docs →</a></div>
         </div>
         <div class="rm-item">
           <div class="rm-item-top">
@@ -1198,7 +1199,7 @@
         <div class="rm-item-top">
           <div class="rm-item-t">Built-in variables</div>
         </div>
-        <div class="rm-item-d"><code>{{$guid}}</code>, <code>{{$timestamp}}</code>, <code>{{$isoTimestamp}}</code>, <code>{{$randomInt}}</code> and <code>{{$randomBoolean}}</code> resolve wherever variables work, and environment values take precedence.</div>
+        <div class="rm-item-d"><code>{{$guid}}</code> or <code>{{$randomUUID}}</code>, <code>{{$timestamp}}</code>, <code>{{$isoTimestamp}}</code>, <code>{{$randomInt}}</code>, <code>{{$randomBoolean}}</code>, <code>{{$randomInt(min,max)}}</code>, <code>{{$randomString(length)}}</code> and <code>{{$randomChoice(a,b)}}</code> resolve wherever variables work, and environment values take precedence. Named generators such as <code>@gen:testEmail = qa+{{$guid}}@example.com</code> are shared as <code>{{testEmail}}</code> within one send, then evaluated again on the next send.</div>
       </div>
     </div>
 
@@ -1631,7 +1632,7 @@
       </a>
       <a class="dl-plat" href="https://github.com/rust-man-org/rustman/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">Linux</div>
-        <div class="dl-plat-fmt">x86_64 and arm64 .AppImage<br>or .tar.gz</div>
+        <div class="dl-plat-fmt">x86_64 and arm64 .AppImage<br>.deb or .tar.gz</div>
         <div class="dl-plat-cta">Download →</div>
       </a>
     </div>
@@ -1663,6 +1664,8 @@
     MIT License
     &nbsp;·&nbsp;
     <a href="https://github.com/rust-man-org/rustman/issues" target="_blank" rel="noopener">Report a bug</a>
+    &nbsp;·&nbsp;
+    <a href="mcp.html">MCP docs</a>
   </p>
 </footer>
 

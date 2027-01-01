@@ -65,21 +65,29 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+      # GitHub's generated notes compare against the last plain version tag and
+      # skip the -dev.N releases in between, so the notes are written by hand.
+      - name: Write release notes
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$(head -1 .github/release-notes.md)" != "## ${VERSION%%[-+]*}" ]]; then
+            echo "::error::.github/release-notes.md is not for ${VERSION%%[-+]*}." >&2
+            exit 1
+          fi
+          tail -n +2 .github/release-notes.md > "$RUNNER_TEMP/notes.md"
+          printf '\nBuilt from %s.\n' "$GITHUB_SHA" >> "$RUNNER_TEMP/notes.md"
+
       - name: Create GitHub Release
         id: release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "Rustman ${{ steps.ver.outputs.tag }}"
-          body: |
-            **Rustman ${{ steps.ver.outputs.tag }}**
-
-            Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
-
-            Download the installer for your platform below. The app will also auto-update if you already have it installed.
+          body_path: ${{ runner.temp }}/notes.md
           draft: false
           prerelease: false
-          generate_release_notes: true
 
   # ── Rustman iced · Linux binary ───────────────────────────────────────────────
   build-linux-iced:
@@ -345,10 +353,12 @@ jobs:
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
 
+      # Separate steps: PowerShell only reports the last command's exit code.
       - name: Build (release)
-        run: |
-          cargo build --release
-          cargo build --release -p rustman-cli
+        run: cargo build --release
+
+      - name: Build CLI (release)
+        run: cargo build --release -p rustman-cli
 
       - name: Package binary
         shell: pwsh

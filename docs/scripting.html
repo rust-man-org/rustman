@@ -223,7 +223,8 @@
   <div class="nav-links">
     <a href="index.html#features" class="nav-a">Features</a>
     <a href="index.html#compare" class="nav-a">Compare</a>
-    <a href="scripting.html" class="nav-a active">Docs</a>
+    <a href="scripting.html" class="nav-a active">Scripting</a>
+    <a href="mcp.html" class="nav-a">MCP</a>
     <a href="https://discord.gg/vfa8rKYzKG" class="nav-a" target="_blank" rel="noopener">Discord</a>
   </div>
   <a href="https://github.com/rust-man-org/rustman" class="nav-gh" target="_blank" rel="noopener">
@@ -241,6 +242,7 @@
     <a href="#syntax">Syntax</a>
     <a href="#response">The response object</a>
     <a href="#builtins">Built-in functions</a>
+    <a href="#generated">Generated values</a>
     <a href="#limits">Limits</a>
     <a href="#examples">Worked examples</a>
     <a href="#missing">What's not here</a>
@@ -466,6 +468,34 @@
       key derivation or nonce layout, these functions won't fit it as they are.
     </div>
 
+    <h2 id="generated">Generated values</h2>
+    <p>
+      There is no random or date function. Write a placeholder instead: the request's
+      <code>{{variables}}</code> are filled in after the pre-request scripts, so one passed to
+      <code>set_body</code> or <code>set_header</code> gets a fresh value on each send.
+    </p>
+    <div class="docs-table-wrap">
+      <table class="docs-table">
+        <tr><th>Placeholder</th><th>Value</th></tr>
+        <tr><td>{{$guid}}, {{$randomUUID}}</td><td>A version 4 UUID</td></tr>
+        <tr><td>{{$timestamp}}</td><td>Unix time in seconds</td></tr>
+        <tr><td>{{$isoTimestamp}}</td><td>UTC time, such as <code>2027-01-01T12:00:00.000Z</code></td></tr>
+        <tr><td>{{$randomInt}}, {{$randomInt(1,10)}}</td><td>A whole number from 0 to 1000, or in the range given, both ends included</td></tr>
+        <tr><td>{{$randomBoolean}}</td><td><code>true</code> or <code>false</code></td></tr>
+        <tr><td>{{$randomString(12)}}</td><td>Letters and digits, 1 to 256 of them</td></tr>
+        <tr><td>{{$randomChoice(red,blue)}}</td><td>One of the options</td></tr>
+      </table>
+    </div>
+    <p>
+      Each placeholder draws its own value, and an environment variable of the same name wins. To use one value in several fields, add a named
+      generator with the <strong>Generator</strong> button in an environment, such as
+      <code>testEmail</code> = <code>qa+{{$guid}}@example.com</code>, and write
+      <code>{{testEmail}}</code> in the request. Scripts can't read the value a generator made:
+      <code>env("testEmail")</code> is <code>""</code>. An environment variable's value is used as
+      written, so <code>set_env("id", "{{$guid}}")</code> sends the text
+      <code>{{$guid}}</code>, not a UUID.
+    </p>
+
     <h2 id="limits">Limits</h2>
     <ul>
       <li><strong>Nesting: 256 levels.</strong> Blocks, parentheses, call arguments, <code>!</code>
@@ -663,6 +693,16 @@ BUILT-IN FUNCTIONS:
                                            base64(nonce||ciphertext); decrypt
                                            gives null on failure)
 
+GENERATED VALUES: there is no random or date function. In a pre-request script
+put a placeholder in the string given to set_body or set_header; it is filled
+in after the script, with a new value per placeholder and per send:
+  {{$guid}}  {{$timestamp}} (Unix seconds)  {{$isoTimestamp}}
+  {{$randomInt}} (0-1000)  {{$randomInt(1,10)}}  {{$randomBoolean}}
+  {{$randomString(12)}}  {{$randomChoice(red,blue)}}
+Don't pass these to set_env or compare them in a script: there they are plain
+text. For one value shared by several fields, tell the user to add a Generator
+in the environment and use {{itsName}}; env() can't read a generator.
+
 RESPONSE (test scripts only; null in a pre-request script):
   response.status (number; 0 if no response came back), response.json() (null
   if not JSON), response.text(), response.contains(needle).
@@ -698,6 +738,8 @@ My request: &lt;describe what you want the script to do&gt;</pre>
     <a href="https://github.com/rust-man-org/rustman" target="_blank" rel="noopener">GitHub</a>
     &nbsp;·&nbsp;
     <a href="https://github.com/rust-man-org/rustman-engine" target="_blank" rel="noopener">Engine source</a>
+    &nbsp;·&nbsp;
+    <a href="mcp.html">MCP docs</a>
   </p>
 </footer>
 
