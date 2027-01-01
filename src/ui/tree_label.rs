@@ -7,6 +7,11 @@
 
 use iced::widget::{text, tooltip::Position};
 use iced::{Color, Element, Font, Length};
+use skrifa::charmap::Charmap;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::GlyphMetrics;
+use skrifa::{FontRef, MetadataProvider};
+use std::sync::LazyLock;
 
 use crate::consts::{HOVER_TIP_BYTES, LABEL_RENDER_LIMIT, OVERFLOW_SLACK_PX};
 use crate::services::format::head_capped;
@@ -18,6 +23,8 @@ const ELLIPSIS: char = '…';
 const MONO_ADVANCE_EM: f32 = 0.6;
 /// Advance used for glyphs the font lacks, about the Noto Sans mean.
 const FALLBACK_ADVANCE_EM: f32 = 0.55;
+/// Chinese, Japanese and Korean glyphs fill a square, in every font.
+const WIDE_ADVANCE_EM: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
@@ -26,7 +33,25 @@ pub enum Face {
     Mono,
 }
 
-type ParsedFace = Option<ttf_parser::Face<'static>>;
+/// The advances of a bundled font, in em.
+struct Advances {
+    charmap: Charmap<'static>,
+    glyphs: GlyphMetrics<'static>,
+}
+
+impl Advances {
+    fn parse(data: &'static [u8]) -> Option<Self> {
+        let font = FontRef::new(data).ok()?;
+        Some(Self {
+            charmap: font.charmap(),
+            glyphs: font.glyph_metrics(Size::new(1.0), LocationRef::default()),
+        })
+    }
+
+    fn of(&self, c: char) -> Option<f32> {
+        self.glyphs.advance_width(self.charmap.map(c)?)
+    }
+}
 
 impl Face {
     pub fn font(self) -> Font {
@@ -37,29 +62,27 @@ impl Face {
         }
     }
 
-    fn parsed(self) -> Option<&'static ttf_parser::Face<'static>> {
-        static REGULAR: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
-        static MEDIUM: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
-        let (cell, data): (&std::sync::OnceLock<ParsedFace>, &'static [u8]) = match self {
-            Face::Regular => (&REGULAR, include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")),
-            Face::Medium => (&MEDIUM, include_bytes!("../../assets/fonts/NotoSans-Medium.ttf")),
-            Face::Mono => return None,
-        };
-        cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok()).as_ref()
+    fn advances(self) -> Option<&'static Advances> {
+        static REGULAR: LazyLock<Option<Advances>> =
+            LazyLock::new(|| Advances::parse(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")));
+        static MEDIUM: LazyLock<Option<Advances>> =
+            LazyLock::new(|| Advances::parse(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf")));
+        match self {
+            Face::Regular => REGULAR.as_ref(),
+            Face::Medium => MEDIUM.as_ref(),
+            Face::Mono => None,
+        }
     }
 
     /// Advance of `c` at `size` px.
     pub fn advance(self, c: char, size: f32) -> f32 {
+        if matches!(c, '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{ff01}'..='\u{ff60}') {
+            return size * WIDE_ADVANCE_EM;
+        }
         if self == Face::Mono {
             return size * MONO_ADVANCE_EM;
         }
-        let Some(face) = self.parsed() else {
-            return size * FALLBACK_ADVANCE_EM;
-        };
-        let scale = size / f32::from(face.units_per_em());
-        face.glyph_index(c)
-            .and_then(|glyph| face.glyph_hor_advance(glyph))
-            .map_or(size * FALLBACK_ADVANCE_EM, |adv| f32::from(adv) * scale)
+        size * self.advances().and_then(|font| font.of(c)).unwrap_or(FALLBACK_ADVANCE_EM)
     }
 }
 
@@ -189,6 +212,13 @@ mod tests {
             "日本語のコミットメッセージ".repeat(8),
         ] {
             assert!(Measured::new(name, 12.0, Face::Regular).fitted(60.0).is_some_and(|c| c.ends_with(ELLIPSIS)));
+        }
+    }
+
+    #[test]
+    fn east_asian_glyphs_are_a_square_in_every_face() {
+        for face in [Face::Regular, Face::Medium, Face::Mono] {
+            assert!((width_of("エラー한中", 10.0, face) - 50.0).abs() < 1e-3);
         }
     }
 

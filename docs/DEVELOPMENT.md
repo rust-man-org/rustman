@@ -6,14 +6,15 @@ Where something is stubbed or half wired, I say so.
 
 ## Toolchain
 
-You need Rust 1.88 or newer: the code is edition 2024 and uses let chains, and several dependencies (wgpu, image, zip, time) need 1.88. The latest stable Rust works. Two dependencies come from `rust-man-org` repos on GitHub (the engine and the editor fork) and cargo fetches them. You also need a C compiler and CMake, because git2 builds vendored libgit2 and OpenSSL and rusqlite bundles SQLite, all from source. On Linux add the X, xkb and dbus dev packages: `libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential`.
+Use the Rust 1.101.0 toolchain pinned in `rust-toolchain.toml`. The oldest supported version is `rust-version` in `Cargo.toml` (1.92, set by rfd); raising it can break distros that build from source. The editor fork and scripting engine are maintained separately. See the dependency notes below. You also need a C compiler and CMake, because git2 builds vendored libgit2 and OpenSSL and rusqlite bundles SQLite, all from source. On Linux add the X, xkb and dbus dev packages: `libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential`.
 
 - `cargo build --release` builds the app at `target/release/rustman`. A plain `cargo build` in the root builds only the app package.
 - `cargo build --release -p rustman-cli` builds the command line runner at `target/release/rustman-cli`.
 - `packaging/linux/build-appimage.sh` builds `Rustman-linux-<arch>.AppImage` and its `.zsync` from the release binary with pinned, SHA-256-checked appimagetool 1.9.1 and type2-runtime 20251108. It stamps `X-AppImage-*` metadata from the version in `Cargo.toml` (or `VERSION`) and embeds `gh-releases-zsync` update info.
 - `cargo run` for day to day work.
+- The [MCP integration](MCP.md) ships in the default build: `rustman mcp` and Settings → General → Agent access let an agent propose changes for local review. Nothing listens until pairing starts.
 
-For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates.
+For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates. Add `--features mcp` if the package should still include agent access, as the `.deb` metadata does.
 
 ## Workspace layout
 
@@ -22,7 +23,7 @@ The root package is the `rustman` app (iced). Everything below the UI lives in l
 | Crate | What it owns | Depends on |
 |-------|--------------|------------|
 | `rustman-core` | The domain model, pure helpers and ports, no I/O. `domain::{collection, group, request, model, resolved, headers, ids, response, environment, history}`: `model::Request` keeps every auth scheme's and body kind's settings, and `effective()` is what is sent; `resolved::ResolvedRequest` is a request with its variables expanded, the one input to transports and exporters. `run` (`Runner`, the `HttpTransport` and `Clock` ports, `Response`, `SendOptions`), `script` (the `ScriptHost` port; `prepare` runs the pre-request scripts and `run_tests` the test scripts), `store` (`Workspace`, `Change`, and the `WorkspaceStore`/`HistoryStore`/`SessionStore` ports), `secrets` (which saved values are credentials, and `strip_secrets`), `template` (`substitute`, `resolve_url`), `text`, `url`, `time`, `jwt`. | serde, serde_json, uuid, base64, hmac, sha2 |
-| `rustman-formats` | Import and export. `curl` (shell → options → parser, and `export` from a `ResolvedRequest`), `import` (`FormatRegistry` ranking Postman, Rustman, HTTPie export, OpenAPI/Swagger and Bruno by how sure each is; `import_collection` returns the collections with their warnings; `classify_pasted_command`; `ExportOptions` with `include_secrets`), and `html` (readable text from HTML responses). Fixtures live in `crates/rustman-formats/tests/fixtures/`. | core, serde_json, serde_yaml |
+| `rustman-formats` | Import and export. `curl` (shell → options → parser, and `export` from a `ResolvedRequest`), `import` (`FormatRegistry` ranking Postman, Rustman, HTTPie export, OpenAPI/Swagger and Bruno by how sure each is; `import_collection` returns the collections with their warnings; `classify_pasted_command`; `ExportOptions` with `include_secrets`), and `html` (readable text from HTML responses). Fixtures live in `crates/rustman-formats/tests/fixtures/`. | core, serde_json, serde-saphyr |
 | `rustman-http` | The transport. `ReqwestTransport` implements `HttpTransport`; it decodes gzip, deflate, br and zstd itself, so the size cap applies to the decoded body and the response keeps its wire headers and wire size. `TlsOptions` with `TlsPin`, `build_client_with`, `make_jwt`, and `websocket` (a reqwest HTTP/1.1 upgrade handed to tokio-tungstenite, so the TLS settings, environment proxies and timeout apply; events carry bounded previews). | core, reqwest, async-compression, tokio |
 | `rustman-script` | `Engine`, the one `ScriptHost`, over `rustman-engine`. The app and the CLI share it. | core, rustman-engine |
 | `rustman-store` | SQLite persistence (rusqlite). `SqliteStore` implements the core storage ports, and `StoreThread` runs one on its own thread, jobs in order. Also free functions over a `Connection`, the interface the app still uses: collections, groups, requests, environments, history (with `history_summaries` that never read requests, and bodies over 10 MiB left out), and the session blob, generic over its type. Numbered migrations tracked in `PRAGMA user_version`; multi-statement writes run in a savepoint. `data_dir` holds the lock that lets one process write a data directory. | core, rusqlite, tokio (sync) |
@@ -44,7 +45,7 @@ Inside the app, `src/` splits into six concerns.
 | `domain/` | Re-exports `rustman_core::domain`, so `crate::domain::…` paths keep working. |
 | `state/` | Mutable runtime state. `RequestTabState` and `TabSnapshot` (`tabs.rs`), `AppSession` (`session.rs`), sidebar and Git panel state. This is the in-memory model the UI draws and the reducers change. |
 | `services/` | `curl`, `import`, `websocket`, `vcs` and `repos` re-export the crates above, and `http` re-exports `rustman-http` plus the app's `HttpResult`. `storage` re-exports `rustman-store` and fixes the session type to `AppSession`. `update` re-exports `rustman-update` when the `self-update` feature is on. The app's own: `format.rs` (response search and paging, plus re-exports of `rustman_core::text::pretty_json` and `rustman_formats::html`), `files.rs` (reading picked files without trusting their reported size, so `/dev/zero` and FIFOs are refused), and `spreadsheet.rs`. |
-| `app/` | The core. `mod.rs` holds `AppState` and the `update()` entry, `boot.rs` builds the first state from SQLite, `session.rs` persists the session (debounced, written on the store thread), `store.rs` queues writes on the storage thread, `request_ops.rs` sends the active tab, `scripting.rs` saves what scripts change, `subscription.rs` wires events, and `update/` holds the per-message reducers. |
+| `app/` | The core. `mod.rs` holds `AppState` and the `update()` entry, `boot.rs` builds the first state from SQLite, `session.rs` persists the session (debounced, written on the store thread), `store.rs` queues writes on the storage thread, `request_ops.rs` sends the active tab, `scripting.rs` saves what scripts change, `subscription.rs` wires events, and `update/` holds the per-message reducers. `update/request/` has one module per group of `RequestMsg`: `rows` (headers and params), `auth`, `form`, `command` (cURL and HTTPie import) and `socket`, plus `undo`, which decides what each message means for the history. |
 | `ui/` | View code only. It reads `AppState` and emits messages. It never mutates state. |
 | `jobs/` | Background task bookkeeping. `JobManager` (`manager.rs`) is a per-tab generation and cancellation slot table keyed by `JobKind`. |
 
@@ -125,10 +126,10 @@ The other integration suites are `rustman-store/tests/` (storage, workspace, dat
 
 ### The editor fork and the engine live in their own repos
 
-Two dependencies are separate repos under [rust-man-org](https://github.com/rust-man-org), used as Cargo dependencies pinned by tag. Contributors clone only this repo; cargo fetches both on the first build.
+The editor and engine live under [rust-man-org](https://github.com/rust-man-org). Release builds should pin both dependencies by tag.
 
 - **[iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman)** is a fork of [LuDog71's widget](https://github.com/LuDog71FR/iced-code-editor). It carries Rustman's patches (text buffer and canvas performance, cursor, selection and theme fixes) and a trimmed iced feature set without `highlighter`, so `two-face` and its embedded syntax and theme assets aren't built. The editor highlights with syntect on pure Rust `fancy-regex`, so there is no oniguruma C dependency. Its `locales/` dir is load bearing for its i18n. Rustman declares the crates.io dependency and redirects it with `[patch.crates-io] iced-code-editor = { git = ..., tag = "v0.3.13" }`, so every build compiles the fork, never the registry version.
-- **[rustman-engine](https://github.com/rust-man-org/rustman-engine)** is the scripting language, a git dependency pinned to `tag = "v0.1.1"`.
+- **[rustman-engine](https://github.com/rust-man-org/rustman-engine)** provides scripting and dynamic variables. This development build uses the 0.1.2 checkout at `../rust-man-org/rustman-engine`. Restore the Git dependency and refresh the lockfile once the tag is available, before distributing this branch.
 
 A build only moves when a tag in `Cargo.toml` moves. To bump either: push the change to its repo, tag it, update the tag here, and build once so `Cargo.lock` records the new commit (`cargo update -p rustman-engine`, or `-p iced-code-editor`, refreshes just that entry).
 
@@ -146,7 +147,7 @@ Things to watch. A newer upstream editor has to be re-forked and re-tagged by ha
 A multi-megabyte response must not crash the UI, exhaust memory or freeze the editor.
 
 - `ReqwestTransport` streams the body, decoding as it goes, and stops just past `SendOptions::body_limit` (10 MB) of decoded bytes, so a small compressed body that inflates to gigabytes is never held whole. A text body keeps that first 10 MB and `body_stored` is set, so the viewer can say the rest was cut off. A binary body past the limit keeps no bytes, and the viewer says the preview was skipped.
-- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body, and search covers the whole body held.
+- A blocking worker formats response bodies. It parses top-level JSON arrays one item at a time. The viewer pages through the body and search covers all retained text. Binary previews and saves share the same immutable buffer.
 - The spreadsheet preview reads the first 200 rows and 26 columns of the first sheet.
 
 Streaming the rest of an oversized body to disk and viewing it in windows is not started.
@@ -172,7 +173,6 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 ## Rough edges I know about
 
 - **`TabSnapshot::from` copies the request fields by hand.** `RequestTabState::to_request` is the one conversion for sending, saving and history, but the session snapshot still lists every field itself. A new field on `RequestTabState` has to be added there by hand, or it won't survive a restart.
-- **Timeout is global only.** `default_timeout_ms` lives on `AppState`, is editable in Settings → General, and round trips through the session. `request_ops` turns it into the `SendOptions` timeout, and a value under one second means 30 s. `SavedRequest` and the tab have no timeout field. See the roadmap.
 - **The Save dialog always writes a new request.** It mints a fresh id, so saving an already saved tab through the dialog makes a copy and leaves the original where it was. Ctrl/Cmd+S on a saved tab updates it in place.
 - **Startup does work it could defer.** A restored session builds every tab's code editors at boot, including tabs never opened, and the first editor's font fallback search and the syntect setup run on the UI thread.
 
@@ -230,16 +230,24 @@ HAR import, and HAR or OpenAPI export. An in-app collection runner can reuse the
 
 ### 4. Variable scopes
 
-`AppEnvironment` is the only scope. Add collection and global stores merged with the active environment, dynamic values like `{{$guid}}` and `{{$timestamp}}`, and recursive, deterministic resolution. Flagging unresolved `{{tokens}}` before a send would help.
+`AppEnvironment` is the only scope. Named generators use the reserved `@gen:` prefix in that environment. The engine evaluates up to 128 definitions, with at most 16 dependency layers and 16 KiB per template or result. The request target shares those values across fields. Collection and global scopes remain future work. Flagging unresolved `{{tokens}}` before a send would help.
 
-### 5. Per-request timeout
-
-Add a `timeout_ms` to `SavedRequest` and the tab, a control to edit it, and have `request_ops` put it in `SendOptions` in place of the global when set. Low risk and isolated.
-
-### 6. Grow the scripting engine
+### 5. Grow the scripting engine
 
 The additions scripts keep needing: loops and list helpers (there is no way to walk a JSON array), regex, arithmetic beyond `+` and `-`, and standalone hash and HMAC built-ins. Each one is a change in [rustman-engine](https://github.com/rust-man-org/rustman-engine), a new tag there, a tag bump here, a row in the built-ins table, and a line in the LLM prompt on `docs/scripting.html`. The prompt is what an LLM gets as context, so a built-in missing from it doesn't exist as far as generated scripts go.
 
 ### Hygiene
 
 Put the app package on `[workspace.lints]` so CI's fmt and clippy can enforce it like the library crates, and defer the startup work listed under rough edges.
+
+## Interface translations
+
+`src/i18n/` has one file per language: a table of English labels and their translations, sorted by label. The tables are static, so a language costs no memory beyond its share of the binary.
+
+- Show a label with `i18n::tr("Send")`. For one that holds a value, use `i18n::fill("Delete '{name}'?", &[("name", name)])`.
+- A label kept in a constant is wrapped in `i18n::key("…")` there and passed to `tr` where it is shown, so a language change applies at once.
+- Leave stored names, request data and protocol terms alone. Status messages stay in English too: the status bar picks their color from English words.
+
+`cargo test i18n` fails when a label in the source has no translation, a translation is no longer used, a table is out of order or a `{placeholder}` was lost. So after adding a label, add it to every table.
+
+To add a language, copy a table, then add it to `Language`, `ALL`, `detect`, `labels` and `Display` in `mod.rs`. The code editor's own menu comes from the editor fork, so map the language in `for_editor` if the fork has it. The bundled Noto Sans covers Latin, Greek and Cyrillic; other scripts use a system font.

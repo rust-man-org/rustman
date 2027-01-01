@@ -4,7 +4,7 @@ use iced::{
 };
 
 use crate::{
-    message::{Message, RequestMsg},
+    message::{Message, RequestMsg, SocketMsg},
     state::tabs::{RequestTabState, WsFrame, WsMessage},
     ui::{
         icons,
@@ -32,9 +32,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         row![
             icons::dot(status_color),
             text(if ws.connected {
-                "Connected"
+                crate::i18n::tr("Connected")
             } else {
-                "Disconnected"
+                crate::i18n::tr("Disconnected")
             })
             .size(TEXT_CAPTION)
             .color(status_color),
@@ -48,7 +48,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let mut feed = column![].spacing(4).padding([8, 10]);
     let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);
     if hidden > 0 {
-        feed = feed.push(text(format!("{hidden} earlier messages not shown")).size(TEXT_CAPTION).color(Palette::text_subtle()));
+        feed = feed.push(text(crate::i18n::fill("{n} earlier messages not shown", &[("n", &hidden)])).size(TEXT_CAPTION).color(Palette::text_subtle()));
     }
     if !ws.messages.is_empty() {
         feed = feed.push(keyed_list(ws.messages.newest(FEED_SHOWN).map(|(seq, msg)| (seq, message_bubble(msg)))).spacing(4));
@@ -56,9 +56,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         feed = feed.push(
             container(
                 text(if ws.connected {
-                    "Connected — send a message to start the feed"
+                    crate::i18n::tr("Connected — send a message to start the feed")
                 } else {
-                    "Not connected. Hit Connect to open the socket."
+                    crate::i18n::tr("Not connected. Hit Connect to open the socket.")
                 })
                 .size(TEXT_SM)
                 .color(Palette::text_subtle()),
@@ -70,10 +70,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     }
 
     let send_row = row![
-        text_input("Message to send…", &ws.draft)
+        text_input(crate::i18n::tr("Message to send…"), &ws.draft)
             .id(DRAFT_INPUT_ID)
-            .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
-            .on_submit(Message::Request(RequestMsg::WsSend))
+            .on_input(|s| Message::Request(RequestMsg::Socket(SocketMsg::DraftChanged(s))))
+            .on_submit(Message::Request(RequestMsg::Socket(SocketMsg::Send)))
             .size(12)
             .padding([8, 10])
             .width(Length::Fill)
@@ -81,12 +81,12 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         button(
             row![
                 icons::send().size(12).color(Color::WHITE),
-                text("Send").size(TEXT_SM).color(Color::WHITE),
+                text(crate::i18n::tr("Send")).size(TEXT_SM).color(Color::WHITE),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .on_press(Message::Request(RequestMsg::WsSend))
+        .on_press(Message::Request(RequestMsg::Socket(SocketMsg::Send)))
         .style(send_style)
         .padding([8, 14]),
     ]
@@ -120,14 +120,14 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
                 a: 0.3,
                 ..Palette::accent()
             },
-            "→ sent",
+            crate::i18n::tr("→ sent"),
             Palette::accent(),
         )
     } else {
         (
             Palette::surface_high(),
             Palette::border_subtle(),
-            "← recv",
+            crate::i18n::tr("← recv"),
             Palette::success(),
         )
     };

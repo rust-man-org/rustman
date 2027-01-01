@@ -11,8 +11,6 @@ use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
 use crate::state::tabs::{RequestTabState, StripLabel, TabManager};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
-use crate::ui::components::Surface;
-use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{hairline, status_dot, tooltip};
@@ -20,7 +18,7 @@ use crate::ui::icons;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
+    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
 
@@ -285,7 +283,7 @@ fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
             style.border.radius = RADIUS_XS.into();
             style
         });
-    tooltip(t, x, "Close", Some(shortcut("W")))
+    tooltip(t, x, crate::i18n::tr("Close"), Some(shortcut("W")))
 }
 
 /// The active tab is a canvas-colored card with side borders whose bottom
@@ -313,7 +311,7 @@ fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium).on_press(Message::Request(RequestMsg::NewTab)),
-        "New request",
+        crate::i18n::tr("New request"),
         Some(shortcut("T")),
     )
 }
@@ -346,7 +344,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "All open tabs",
+        crate::i18n::tr("All open tabs"),
         None,
     )
 }
@@ -354,35 +352,11 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let open = Message::Palette(PaletteMsg::Open);
     if collapsed {
-        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), "Search or run command", Some(shortcut("K")));
+        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), crate::i18n::tr("Search or run command"), Some(shortcut("K")));
     }
-    let field = button(
-        row![
-            container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
-            Space::new().width(Length::Fill),
-            kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .height(Length::Fill),
-    )
-    .on_press(open)
-    .width(SEARCH_WIDTH)
-    .height(CONTROL_MD)
-    .padding(Padding {
-        left: SPACE_MD,
-        right: SPACE_XS - 1.0,
-        ..Padding::ZERO
-    })
-    .style(move |_, status| super::title_bar::search_style(t, status));
+    let field = super::title_bar::search_field(t, SEARCH_WIDTH);
     container(field).padding(Padding { left: SPACE_MD, ..Padding::ZERO }).into()
 }
-
-#[cfg(target_os = "macos")]
-const PALETTE_KEYS: &str = "Cmd K";
-#[cfg(not(target_os = "macos"))]
-const PALETTE_KEYS: &str = "Ctrl K";
 
 #[cfg(test)]
 mod tests {

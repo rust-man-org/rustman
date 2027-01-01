@@ -53,7 +53,7 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     let send = Message::SaveDialog;
-    let name = name_field(t, "Request name", &dialog.name)
+    let name = name_field(t, crate::i18n::tr("Request name"), &dialog.name)
         .id("save-dialog-name")
         .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
         .on_submit(send(SaveDialogMsg::Confirm));
@@ -68,17 +68,17 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, "Name"), name, Space::new().height(SPACE_XL), label(t, "Location"), locations(state, t, picker)],
-        (!placed).then_some("Choose where to save the request"),
+        column![label(t, crate::i18n::tr("Name")), name, Space::new().height(SPACE_XL), label(t, crate::i18n::tr("Location")), locations(state, t, picker)],
+        (!placed).then_some(crate::i18n::tr("Choose where to save the request")),
     );
     Dialog {
         width: MEDIUM,
-        title: title(t, "Save request"),
+        title: title(t, crate::i18n::tr("Save request")),
         subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
         body: body.into(),
         footer: vec![
-            cancel(t, "Cancel", send(SaveDialogMsg::Close)),
-            confirm(t, "Save", placed.then(|| send(SaveDialogMsg::Confirm))),
+            cancel(t, crate::i18n::tr("Cancel"), send(SaveDialogMsg::Close)),
+            confirm(t, crate::i18n::tr("Save"), placed.then(|| send(SaveDialogMsg::Confirm))),
         ],
         dismiss: send(SaveDialogMsg::Close),
     }
@@ -114,17 +114,17 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, "Name"), name, Space::new().height(SPACE_XL), label(t, "Location"), locations(state, t, picker)],
-        (!placed).then_some("Choose where to put the folder"),
+        column![label(t, crate::i18n::tr("Name")), name, Space::new().height(SPACE_XL), label(t, crate::i18n::tr("Location")), locations(state, t, picker)],
+        (!placed).then_some(crate::i18n::tr("Choose where to put the folder")),
     );
     Dialog {
         width: MEDIUM,
-        title: title(t, "New folder"),
+        title: title(t, crate::i18n::tr("New folder")),
         subtitle: None,
         body: body.into(),
         footer: vec![
-            cancel(t, "Cancel", send(FolderDialogMsg::Closed)),
-            confirm(t, "Create", placed.then(|| send(FolderDialogMsg::Confirmed))),
+            cancel(t, crate::i18n::tr("Cancel"), send(FolderDialogMsg::Closed)),
+            confirm(t, crate::i18n::tr("Create"), placed.then(|| send(FolderDialogMsg::Confirmed))),
         ],
         dismiss: send(FolderDialogMsg::Closed),
     }
@@ -148,7 +148,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
         list = folders(state, t, &picker, list, &collection.id, true, 1);
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
-        let input = text_input("Collection name", typed)
+        let input = text_input(crate::i18n::tr("Collection name"), typed)
             .on_input(picker.name_new)
             .on_submit(picker.submit)
             .size(TEXT_MD)
@@ -164,7 +164,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             t,
             row![
                 icon(icons::folder_plus(), t),
-                text("New collection").size(TEXT_MD).color(t.on_raised.text_muted),
+                text(crate::i18n::tr("New collection")).size(TEXT_MD).color(t.on_raised.text_muted),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),

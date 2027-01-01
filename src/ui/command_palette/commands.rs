@@ -1,6 +1,6 @@
 use iced::widget::Text;
 
-use crate::message::{AppMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel};
+use crate::message::{AppMsg, CommandMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
 
@@ -51,10 +51,10 @@ pub static COMMANDS: [Command; 23] = [
     command("Focus URL Bar", Some("L"), icons::globe, || Message::App(AppMsg::FocusUrlBar)),
     command("Export Request as cURL", Some("E"), icons::curl, || Message::Request(RequestMsg::ExportCurl)),
     command("Import cURL / HTTPie Command", None, icons::import, || {
-        Message::Request(RequestMsg::OpenImportDialog)
+        Message::Request(RequestMsg::Command(CommandMsg::OpenDialog))
     }),
     suggested(command("Import cURL From Clipboard", Some("I"), icons::clipboard_paste, || {
-        Message::Request(RequestMsg::ImportFromClipboard)
+        Message::Request(RequestMsg::Command(CommandMsg::FromClipboard))
     })),
     command("Import Collection From File", None, icons::file_input, || {
         Message::Import(ImportMsg::ImportCollectionFile)

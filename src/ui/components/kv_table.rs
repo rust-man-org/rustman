@@ -83,8 +83,8 @@ pub fn kv_table<'a, M: Clone + 'a>(
 
 fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
     let id = r.id;
-    let key = cell(t, "Key", r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
-    let value = cell(t, "Value", r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
+    let key = cell(t, crate::i18n::tr("Key"), r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
+    let value = cell(t, crate::i18n::tr("Value"), r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
     let mut value_cell = row![value].align_y(Alignment::Center);
     if let Some(suffix) = r.suffix {
         value_cell = value_cell.push(suffix);
@@ -100,7 +100,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         .center_y(Length::Fill);
     let base = framed(t, columns(t, check.into(), key, value_cell.into()));
     let remove = icon_button(t, icons::close().size(TEXT_SM), IconSize::Small).on_press_with(move || (a.remove)(id.to_owned()));
-    let remove = tooltip(t, remove, "Remove", None);
+    let remove = tooltip(t, remove, crate::i18n::tr("Remove"), None);
     let tinted = hover_box(base, move |hovered| container::Style {
         background: hovered.then_some(Background::Color(t.hover)),
         ..Default::default()
@@ -115,7 +115,7 @@ fn placeholder_row<'a, M: Clone + 'a>(t: &'a Tokens, a: Actions<M>, placeholder:
             t,
             Space::new().width(EDGE_CELL).into(),
             cell(t, placeholder, "", UI_FONT, None, move |s| (a.append)(KvField::Key, s), a.paste),
-            cell(t, "Value", "", UI_FONT, None, move |s| (a.append)(KvField::Value, s), a.paste),
+            cell(t, crate::i18n::tr("Value"), "", UI_FONT, None, move |s| (a.append)(KvField::Value, s), a.paste),
         ),
     )
 }

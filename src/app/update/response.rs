@@ -51,7 +51,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             } else if resp.body_stored {
                 None
             } else {
-                Some(resp.body.as_bytes().to_vec())
+                Some(resp.body.clone().into())
             };
             let Some(bytes) = data else {
                 state.status_message = Some(
@@ -69,10 +69,15 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                         .set_title("Save response body")
                         .save_file()
                         .await?;
-                    match tokio::fs::write(file.path(), &bytes).await {
-                        Ok(()) => Some(Ok(file.path().to_string_lossy().to_string())),
-                        Err(e) => Some(Err(e.to_string())),
-                    }
+                    let path = file.path().to_path_buf();
+                    Some(tokio::task::spawn_blocking(move || {
+                        crate::services::files::write_atomically(&path, &bytes)?;
+                        Ok(path.to_string_lossy().into_owned())
+                    })
+                    .await
+                    .map_err(std::io::Error::other)
+                    .and_then(|result| result)
+                    .map_err(|e| e.to_string()))
                 },
                 |result| match result {
                     Some(Ok(path)) => Message::Response(ResponseMsg::BodySaved(Ok(path))),
@@ -105,19 +110,14 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             // assets won't resolve, since the file has no original URL base.
             return Task::perform(
                 async move {
-                    let path = std::env::temp_dir().join(format!(
-                        "rustman-preview-{}-{}.html",
-                        std::process::id(),
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis())
-                            .unwrap_or(0)
-                    ));
-                    tokio::fs::write(&path, html.as_bytes())
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    open::that(&path).map_err(|e| e.to_string())?;
-                    Ok(())
+                    tokio::task::spawn_blocking(move || {
+                        let path = crate::services::files::write_preview(html.as_bytes())?;
+                        open::that_detached(path)
+                    })
+                    .await
+                    .map_err(std::io::Error::other)
+                    .flatten()
+                    .map_err(|e| e.to_string())
                 },
                 |result| Message::Response(ResponseMsg::BodyOpened(result)),
             );

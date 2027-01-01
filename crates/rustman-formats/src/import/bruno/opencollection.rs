@@ -476,7 +476,7 @@ pub(super) fn read_opencollection_ignores(content: &str) -> Vec<String> {
 }
 
 /// Parses YAML into a JSON [`Value`] using the DoS-bounded YAML loader,
-/// retrying with stray literal tabs sanitized if `serde_yaml` rejects them.
+/// retrying with stray literal tabs sanitized if it rejects them.
 pub(super) fn parse_yaml_resilient(input: &str) -> Result<Value, String> {
     let normalized = normalize_text(input);
     match yaml::to_json(&normalized) {

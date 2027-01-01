@@ -2,7 +2,8 @@
 //! layout toggles, and the window controls. Empty space drags the window;
 //! a double click maximizes it.
 
-use iced::widget::{Space, button, container, mouse_area, row, svg, text};
+use iced::widget::text::Wrapping;
+use iced::widget::{Button, Space, button, container, mouse_area, row, svg, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
@@ -60,11 +61,16 @@ fn brand(t: &Tokens) -> Element<'_, Message> {
 }
 
 fn search(t: &Tokens) -> Element<'_, Message> {
-    let field = button(
+    tooltip(t, search_field(t, SEARCH_WIDTH), crate::i18n::tr("Command palette"), None)
+}
+
+/// A button that looks like a search field and opens the command palette.
+pub(super) fn search_field(t: &Tokens, width: f32) -> Button<'_, Message> {
+    let label = text(crate::i18n::tr("Search or run command")).size(TEXT_SM).wrapping(Wrapping::None);
+    button(
         row![
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
-            Space::new().width(Length::Fill),
+            container(label).width(Length::Fill).clip(true),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]
         .spacing(SPACE_MD)
@@ -72,15 +78,14 @@ fn search(t: &Tokens) -> Element<'_, Message> {
         .height(Length::Fill),
     )
     .on_press(Message::Palette(PaletteMsg::Open))
-    .width(SEARCH_WIDTH)
+    .width(width)
     .height(CONTROL_MD)
     .padding(Padding {
         left: SPACE_MD,
         right: SPACE_XS - 1.0,
         ..Padding::ZERO
     })
-    .style(move |_, status| search_style(t, status));
-    tooltip(t, field, "Command palette", None)
+    .style(move |_, status| search_style(t, status))
 }
 
 #[cfg(target_os = "macos")]
@@ -88,7 +93,7 @@ const PALETTE_KEYS: &str = "Cmd K";
 #[cfg(not(target_os = "macos"))]
 const PALETTE_KEYS: &str = "Ctrl K";
 
-pub fn search_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
+fn search_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     iced::widget::button::Style {
         background: Some(Background::Color(t.surface)),
@@ -113,14 +118,14 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             t,
             icon_button(t, icons::panel_left(), IconSize::Medium)
                 .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed)),
-            "Toggle sidebar",
+            crate::i18n::tr("Toggle sidebar"),
             None,
         ),
         tooltip(
             t,
             icon_button(t, layout_icon, IconSize::Medium)
                 .on_press(Message::Settings(SettingsMsg::LayoutDirectionToggled)),
-            "Split direction",
+            crate::i18n::tr("Split direction"),
             None,
         ),
     ]

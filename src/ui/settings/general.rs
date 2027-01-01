@@ -22,31 +22,31 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(TIMEOUT_FIELD)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let scripts = column![
-        script(t, "Pre-request", text_editor(&state.global_pre_request_editor).on_action(|a| {
+        script(t, crate::i18n::tr("Pre-request"), text_editor(&state.global_pre_request_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a))
         })),
-        script(t, "Test", text_editor(&state.global_test_editor).on_action(|a| {
+        script(t, crate::i18n::tr("Test"), text_editor(&state.global_test_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalTestScriptEdited(a))
         })),
     ]
     .spacing(SPACE_XL);
-    column![
+    let content = column![
         rows(
             t,
             vec![
                 setting_row(
                     t,
-                    "Use system title bar",
-                    "Use your desktop's window frame instead of Rustman's title bar.",
+                    crate::i18n::tr("Use system title bar"),
+                    crate::i18n::tr("Use your desktop's window frame instead of Rustman's title bar."),
                     switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
                 ),
                 setting_row(
                     t,
-                    "Request timeout (ms)",
+                    crate::i18n::tr("Request timeout (ms)"),
                     if state.timeout_overridden() {
-                        "Under 1000 or not a number, so requests use 30000."
+                        crate::i18n::tr("Under 1000 or not a number, so requests use 30000.")
                     } else {
-                        "Applied to every request. Under 1000 falls back to 30000."
+                        crate::i18n::tr("For requests without their own. Under 1000 falls back to 30000.")
                     },
                     container(timeout).height(CONTROL_MD).center_y(CONTROL_MD),
                 ),
@@ -54,12 +54,14 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
         section(
             t,
-            "Global scripts",
-            "Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat.",
+            crate::i18n::tr("Global scripts"),
+            crate::i18n::tr("Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat."),
             scripts,
         ),
-    ]
-    .spacing(SPACE_2XL)
+    ];
+    #[cfg(feature = "mcp")]
+    let content = content.push(agent(state, t));
+    content.spacing(SPACE_2XL)
     .into()
 }
 
@@ -90,4 +92,36 @@ fn script<'a>(
     ]
     .spacing(SPACE_XS + 2.0)
     .into()
+}
+
+#[cfg(feature = "mcp")]
+fn agent<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    use crate::ui::components::button::{Size, Variant, button_on};
+    let action = |label: &'a str, msg| {
+        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular)
+            .on_press(Message::Settings(msg))
+    };
+    let mut controls = column![].spacing(SPACE_MD);
+    let hint = if let Some(session) = &state.chrome.agent {
+        if let Some(scope) = state.collections.iter().find(|c| c.id == session.scope) {
+            controls = controls.push(text(&scope.name).size(TEXT_SM));
+        }
+        if !state.chrome.agent_ready {
+            controls = controls.push(action(crate::i18n::tr("Copy pairing code"), SettingsMsg::CopyPairCode));
+        }
+        controls = controls.push(action(crate::i18n::tr("Disconnect"), SettingsMsg::DisconnectAgent));
+        if state.chrome.agent_ready {
+            crate::i18n::tr("Connected. Close Settings to review agent requests.")
+        } else {
+            crate::i18n::tr("Pair within two minutes: have your agent's MCP client run rustman mcp with the code in RUSTMAN_MCP_PAIR.")
+        }
+    } else {
+        for scope in &state.collections {
+            if crate::app::mcp::eligible(state, &scope.id) {
+                controls = controls.push(action(&scope.name, SettingsMsg::PairAgent(scope.id.clone())));
+            }
+        }
+        crate::i18n::tr("Off. Choose a writable collection to start pairing. Each action requires your approval.")
+    };
+    section(t, crate::i18n::tr("Agent access (MCP)"), hint, controls)
 }

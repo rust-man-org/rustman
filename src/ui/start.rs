@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use iced::widget::{Space, column, container, row, svg, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
-use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
+use crate::message::{AppMsg, CommandMsg, ImportMsg, Message, RequestMsg};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{Surface, card, tooltip::shortcut};
 use crate::ui::icons;
@@ -29,8 +29,8 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
         svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
         column![
-            text("Get started").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Everything stays on this machine. No account, no telemetry.")
+            text(crate::i18n::tr("Get started")).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
+            text(crate::i18n::tr("Everything stays on this machine. No account, no telemetry."))
                 .size(TEXT_MD)
                 .line_height(line(LINE_MD))
                 .color(t.text_muted),
@@ -42,39 +42,39 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
         action(
             t,
             icons::file_plus(),
-            "New request",
-            detail(t, "Type a URL in the bar above"),
+            crate::i18n::tr("New request"),
+            detail(t, crate::i18n::tr("Type a URL in the bar above")),
             Some(&KEYS[0]),
             Message::App(AppMsg::FocusUrlBar),
         ),
         action(
             t,
             icons::curl(),
-            "Import cURL",
-            detail(t, "Paste a cURL or HTTPie command"),
+            crate::i18n::tr("Import cURL"),
+            detail(t, crate::i18n::tr("Paste a cURL or HTTPie command")),
             Some(&KEYS[1]),
-            Message::Request(RequestMsg::ImportFromClipboard),
+            Message::Request(RequestMsg::Command(CommandMsg::FromClipboard)),
         ),
         action(
             t,
             icons::file_input(),
-            "Import collection",
-            detail(t, "Postman, Bruno, OpenAPI or a Rustman export"),
+            crate::i18n::tr("Import collection"),
+            detail(t, crate::i18n::tr("Postman, Bruno, OpenAPI or a Rustman export")),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
         ),
         action(
             t,
             icons::folder(),
-            "Import Bruno folder",
-            detail(t, "Open a Bruno project directory"),
+            crate::i18n::tr("Import Bruno folder"),
+            detail(t, crate::i18n::tr("Open a Bruno project directory")),
             None,
             Message::Import(ImportMsg::ImportCollectionFolder),
         ),
         action(
             t,
             icons::play(),
-            "Try a sample request",
+            crate::i18n::tr("Try a sample request"),
             text(format!("GET {SAMPLE_URL}")).size(TEXT_SM).font(MONO).color(t.text_muted).into(),
             None,
             Message::Import(ImportMsg::SampleRequested),
@@ -87,7 +87,7 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
         }),
         row![
             kbd(t, KeyCap::Text(&KEYS[2]), Surface::Canvas),
-            text("searches requests and runs any command").size(TEXT_SM).color(t.text_muted),
+            text(crate::i18n::tr("searches requests and runs any command")).size(TEXT_SM).color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),

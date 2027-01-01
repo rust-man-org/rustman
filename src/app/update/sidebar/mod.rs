@@ -37,6 +37,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::EnvironmentSelected(_)
         | SidebarMsg::EnvironmentCreated
         | SidebarMsg::EnvironmentToggleEdit(_)
+        | SidebarMsg::EnvironmentGeneratorAdded(_)
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)
         | SidebarMsg::EnvironmentVarValueChanged(..)

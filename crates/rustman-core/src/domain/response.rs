@@ -21,7 +21,7 @@ pub struct HttpResponse {
     /// Raw bytes of a binary body, for the live response's preview only.
     /// Never persisted, so history and collections don't fill with blobs.
     #[serde(skip)]
-    pub binary_data: Option<Vec<u8>>,
+    pub binary_data: Option<bytes::Bytes>,
     pub duration_ms: u64,
     pub error: Option<String>,
     /// The redirects followed to get here, in order.

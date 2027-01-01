@@ -5,7 +5,7 @@ use iced::widget::{row, text};
 use iced::{Alignment, Element};
 
 use crate::domain::request::BodyType;
-use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
+use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab, RowEdit, Rows};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::icon_button::IconSize;
@@ -15,19 +15,20 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
 
-const TABS: [(RequestTab, &str); 5] = [
-    (RequestTab::Params, "Params"),
-    (RequestTab::Headers, "Headers"),
-    (RequestTab::Body, "Body"),
-    (RequestTab::Auth, "Auth"),
-    (RequestTab::Scripts, "Scripts"),
+const TABS: [(RequestTab, &str); 6] = [
+    (RequestTab::Params, crate::i18n::key("Params")),
+    (RequestTab::Headers, crate::i18n::key("Headers")),
+    (RequestTab::Body, crate::i18n::key("Body")),
+    (RequestTab::Auth, crate::i18n::key("Auth")),
+    (RequestTab::Scripts, crate::i18n::key("Scripts")),
+    (RequestTab::Settings, crate::i18n::key("Settings")),
 ];
 
 const BODY_TYPES: [(BodyType, &str); 5] = [
-    (BodyType::None, "None"),
+    (BodyType::None, crate::i18n::key("None")),
     (BodyType::Json, "JSON"),
-    (BodyType::Text, "Text"),
-    (BodyType::FormData, "Form"),
+    (BodyType::Text, crate::i18n::key("Text")),
+    (BodyType::FormData, crate::i18n::key("Form")),
     (BodyType::GraphQL, "GraphQL"),
 ];
 
@@ -37,15 +38,15 @@ const BODY_MENU_WIDTH: f32 = 200.0;
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuId>) -> Element<'a, Message> {
     let bar = TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
         bar.tab(
-            Tab::new(label, Message::Request(RequestMsg::TabSelected(kind.clone())))
+            Tab::new(crate::i18n::tr(label), Message::Request(RequestMsg::TabSelected(kind.clone())))
                 .active(&tab.active_request_tab == kind)
                 .count(count(tab, kind)),
         )
     });
     match tab.active_request_tab {
         RequestTab::Body => bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType))),
-        RequestTab::Params => bar.trailing(bulk_toggle(t, tab.params_bulk.is_some(), RequestMsg::ParamsBulkToggle)),
-        RequestTab::Headers => bar.trailing(bulk_toggle(t, tab.headers_bulk.is_some(), RequestMsg::HeadersBulkToggle)),
+        RequestTab::Params => bar.trailing(bulk_toggle(t, tab.params_bulk.is_some(), RequestMsg::Row(Rows::Params, RowEdit::BulkToggled))),
+        RequestTab::Headers => bar.trailing(bulk_toggle(t, tab.headers_bulk.is_some(), RequestMsg::Row(Rows::Headers, RowEdit::BulkToggled))),
         _ => bar,
     }
     .into()
@@ -57,12 +58,13 @@ fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
     match kind {
         RequestTab::Params => tab.params.iter().filter(|p| p.enabled && !p.is_blank()).count(),
         RequestTab::Headers => tab.headers.iter().filter(|h| h.enabled && !h.key.is_empty()).count(),
+        RequestTab::Settings => usize::from(tab.timeout_ms().is_some()),
         _ => 0,
     }
 }
 
 fn bulk_toggle(t: &Tokens, bulk: bool, msg: RequestMsg) -> Element<'_, Message> {
-    let label = if bulk { "Table view" } else { "Bulk edit" };
+    let label = if bulk { crate::i18n::tr("Table view") } else { crate::i18n::tr("Bulk edit") };
     button(t, label, Variant::Ghost, Size::Compact)
         .on_press(Message::Request(msg))
         .into()
@@ -75,7 +77,7 @@ fn body_controls<'a>(tab: &'a RequestTabState, t: &'a Tokens, menu_open: bool) -
             t,
             icon_button(t, icons::braces(), IconSize::Small)
                 .on_press(Message::Request(RequestMsg::FormatBody)),
-            "Format JSON",
+            crate::i18n::tr("Format JSON"),
             None,
         ));
     }
@@ -89,7 +91,7 @@ fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> El
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Body type",
+        crate::i18n::tr("Body type"),
         None,
     )
 }
@@ -98,7 +100,7 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     let mut entries: Vec<Entry<'a, Message>> = BODY_TYPES
         .iter()
         .map(|(kind, label)| {
-            Item::new(*label, Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
+            Item::new(crate::i18n::tr(label), Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
                 .checked(&tab.body_type == kind)
                 .into()
         })
@@ -106,7 +108,7 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     if matches!(tab.body_type, BodyType::Json | BodyType::Text) {
         entries.push(Entry::Separator);
         entries.push(
-            Item::new("Indent with tabs", Message::Request(RequestMsg::ToggleBodyIndentStyle))
+            Item::new(crate::i18n::tr("Indent with tabs"), Message::Request(RequestMsg::ToggleBodyIndentStyle))
                 .checked(tab.body_indent_tabs)
                 .into(),
         );
@@ -118,7 +120,7 @@ pub fn body_type_label(kind: &BodyType) -> &'static str {
     BODY_TYPES
         .iter()
         .find(|(k, _)| k == kind)
-        .map_or("None", |(_, label)| label)
+        .map_or(crate::i18n::tr("None"), |(_, label)| crate::i18n::tr(label))
 }
 
 #[cfg(test)]

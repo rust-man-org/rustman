@@ -5,7 +5,7 @@ use iced::{
 
 use crate::{
     domain::request::{BodyType, FormField, FormFieldType},
-    message::{Message, RequestMsg},
+    message::{FormMsg, Message, RequestMsg},
     state::tabs::RequestTabState,
     ui::{icons, theme::Palette},
 };
@@ -14,8 +14,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     match tab.body_type {
         BodyType::None => container(
             column![
-                text("No body").size(13).color(Palette::text_muted()),
-                text("Pick a body type at the end of the tab bar")
+                text(crate::i18n::tr("No body")).size(13).color(Palette::text_muted()),
+                text(crate::i18n::tr("Pick a body type at the end of the tab bar"))
                     .size(11)
                     .color(Palette::text_subtle()),
             ]
@@ -47,11 +47,11 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
 
             column![
-                pane_label("Query"),
+                pane_label(crate::i18n::tr("Query")),
                 container(query)
                     .height(Length::FillPortion(3))
                     .width(Length::Fill),
-                pane_label("Variables"),
+                pane_label(crate::i18n::tr("Variables")),
                 container(variables)
                     .height(Length::FillPortion(2))
                     .width(Length::Fill),
@@ -86,11 +86,11 @@ fn preview_actions<'a>(
             .size(10)
             .color(Palette::text_muted())
         )
-        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(field.id.clone())))
+        .on_press(Message::Request(RequestMsg::Form(FormMsg::ExpandToggled(field.id.clone()))))
         .style(iced::widget::button::text)
         .padding([3, 4]),
         button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(field.id.clone())))
+            .on_press(Message::Request(RequestMsg::Form(FormMsg::CopyValue(field.id.clone()))))
             .style(iced::widget::button::text)
             .padding([3, 4]),
     ]
@@ -118,14 +118,14 @@ fn form_value_viewer<'a>(
     let (start, end) = viewer.page_span(&field.value);
     let id = field.id.as_str();
     let editor: Element<'a, Message> = viewer.editor().view().map(move |editor_message| {
-        Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
+        Message::Request(RequestMsg::Form(FormMsg::ValueEdited(id.to_owned(), editor_message)))
     });
 
     let prev = button(icons::arrow_left().size(11).color(Palette::text_muted()))
         .padding([4, 6])
         .style(iced::widget::button::text);
     let prev = if page > 0 {
-        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(id.to_owned())))
+        prev.on_press(Message::Request(RequestMsg::Form(FormMsg::PagePrev(id.to_owned()))))
     } else {
         prev
     };
@@ -133,7 +133,7 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let next = if page + 1 < count {
-        next.on_press(Message::Request(RequestMsg::FormValuePageNext(id.to_owned())))
+        next.on_press(Message::Request(RequestMsg::Form(FormMsg::PageNext(id.to_owned()))))
     } else {
         next
     };
@@ -142,15 +142,17 @@ fn form_value_viewer<'a>(
             column![
                 row![
                     prev,
-                    text(format!("Page {}/{}", page + 1, count))
+                    text(crate::i18n::fill("Page {page}/{pages}", &[("page", &(page + 1)), ("pages", &count)]))
                         .size(10)
                         .color(Palette::text_muted()),
                     next,
                     Space::new().width(Length::Fill),
-                    text(format!(
-                        "{} of {}",
-                        rustman_core::text::human_size(end - start),
-                        rustman_core::text::human_size(field.value.len())
+                    text(crate::i18n::fill(
+                        "{shown} of {total}",
+                        &[
+                            ("shown", &rustman_core::text::human_size(end - start)),
+                            ("total", &rustman_core::text::human_size(field.value.len())),
+                        ],
                     ))
                     .size(10)
                     .color(Palette::text_subtle()),
@@ -205,11 +207,11 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
         let muted = Palette::text_muted();
 
         let type_btn = button(
-            text(if is_file { "File" } else { "Text" })
+            text(if is_file { crate::i18n::tr("File") } else { crate::i18n::tr("Text") })
                 .size(10)
                 .color(if is_file { accent } else { muted }),
         )
-        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(id.to_owned())))
+        .on_press(Message::Request(RequestMsg::Form(FormMsg::TypeToggled(id.to_owned()))))
         .style(move |_, _| iced::widget::button::Style {
             background: if is_file {
                 Some(Background::Color(Palette::accent_soft()))
@@ -227,10 +229,10 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
         .padding([2, 6]);
 
         let value_widget: Element<Message> = if is_file {
-            let label = field.file_name.as_deref().unwrap_or("Choose file…");
+            let label = field.file_name.as_deref().unwrap_or(crate::i18n::tr("Choose file…"));
             row![
                 button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(id.to_owned())))
+                    .on_press(Message::Request(RequestMsg::Form(FormMsg::PickFile(id.to_owned()))))
                     .style(|_, s| iced::widget::button::Style {
                         background: Some(Background::Color(
                             if matches!(s, iced::widget::button::Status::Hovered) {
@@ -254,12 +256,12 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             .into()
         } else {
             crate::ui::request::cell::text_cell(
-                "Value",
+                crate::i18n::tr("Value"),
                 &field.value,
                 12.0,
                 [4, 6],
                 Length::Fill,
-                move |s| Message::Request(RequestMsg::FormFieldValueChanged(id.to_owned(), s)),
+                move |s| Message::Request(RequestMsg::Form(FormMsg::ValueChanged(id.to_owned(), s))),
             )
         };
 
@@ -267,17 +269,17 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             row![
                 type_btn,
                 crate::ui::request::cell::text_cell(
-                    "Key",
+                    crate::i18n::tr("Key"),
                     &field.key,
                     12.0,
                     [4, 6],
                     120,
-                    move |s| Message::Request(RequestMsg::FormFieldKeyChanged(id.to_owned(), s)),
+                    move |s| Message::Request(RequestMsg::Form(FormMsg::KeyChanged(id.to_owned(), s))),
                 ),
                 value_widget,
                 preview_actions(tab, field),
                 button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(id.to_owned())))
+                    .on_press(Message::Request(RequestMsg::Form(FormMsg::Removed(id.to_owned()))))
                     .style(iced::widget::button::text)
                     .padding([3, 6]),
             ]
@@ -309,12 +311,12 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             button(
                 row![
                     text("+").size(13).color(Palette::accent()),
-                    text(" Add field").size(11).color(Palette::text_muted()),
+                    text(crate::i18n::tr(" Add field")).size(11).color(Palette::text_muted()),
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center),
             )
-            .on_press(Message::Request(RequestMsg::FormFieldAdded))
+            .on_press(Message::Request(RequestMsg::Form(FormMsg::Added)))
             .style(iced::widget::button::text)
             .padding([6, 14]),
         )

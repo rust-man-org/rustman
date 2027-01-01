@@ -3,6 +3,7 @@
 mod app;
 mod consts;
 mod domain;
+mod i18n;
 mod jobs;
 mod logger;
 mod message;
@@ -16,6 +17,14 @@ mod golden_tests;
 mod test_support;
 
 fn main() -> iced::Result {
+    #[cfg(feature = "mcp")]
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        if let Err(error) = rustman_mcp::relay() {
+            eprintln!("rustman mcp: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
     app::run()

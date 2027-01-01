@@ -6,17 +6,17 @@ use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
 
 const TABS: [(ResponseTab, &str); 4] = [
-    (ResponseTab::Body, "Body"),
-    (ResponseTab::Headers, "Headers"),
-    (ResponseTab::Cookies, "Cookies"),
-    (ResponseTab::Tests, "Tests"),
+    (ResponseTab::Body, crate::i18n::key("Body")),
+    (ResponseTab::Headers, crate::i18n::key("Response headers")),
+    (ResponseTab::Cookies, crate::i18n::key("Cookies")),
+    (ResponseTab::Tests, crate::i18n::key("Tests")),
 ];
 
 /// The bar with the pane's tabs; `trailing` goes at its end.
 pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
     TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
         bar.tab(
-            Tab::new(label, Message::Response(ResponseMsg::TabSelected(kind.clone())))
+            Tab::new(crate::i18n::tr(label), Message::Response(ResponseMsg::TabSelected(kind.clone())))
                 .active(&tab.active_response_tab == kind)
                 .count(count(tab, kind))
                 .dot(tests_dot(tab, kind, t)),

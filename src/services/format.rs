@@ -130,25 +130,13 @@ fn byte_commonness(b: u8) -> u8 {
     }
 }
 
-/// Position of the first `a` or `b` byte. Scans in fixed chunks with a
-/// branch-free test per chunk (which the compiler vectorizes) so a
-/// multi-megabyte body is skimmed at memory speed rather than byte by byte.
+/// Use the platform's optimized byte search, including for non-letter queries.
 fn find_either_byte(hay: &[u8], a: u8, b: u8) -> Option<usize> {
-    const CHUNK: usize = 32;
-    let mut base = 0;
-    let mut chunks = hay.chunks_exact(CHUNK);
-    for chunk in &mut chunks {
-        let hit = chunk.iter().fold(false, |acc, &x| acc | (x == a) | (x == b));
-        if hit {
-            return chunk.iter().position(|&x| x == a || x == b).map(|p| base + p);
-        }
-        base += CHUNK;
+    if a == b {
+        memchr::memchr(a, hay)
+    } else {
+        memchr::memchr2(a, b, hay)
     }
-    chunks
-        .remainder()
-        .iter()
-        .position(|&x| x == a || x == b)
-        .map(|p| base + p)
 }
 
 /// Unicode case-insensitive search: both sides compared as lowercase chars.
@@ -301,14 +289,14 @@ pub fn offset_in_page(page: &str, line: usize, col: usize) -> usize {
 pub fn match_counter(current: Option<usize>, count: usize, capped: bool) -> String {
     let plus = if capped { "+" } else { "" };
     match current {
-        _ if count == 0 => "No results".to_owned(),
+        _ if count == 0 => crate::i18n::tr("No results").to_owned(),
         Some(i) => format!(
             "{} / {}{plus}",
             group_thousands(i + 1),
             group_thousands(count)
         ),
-        None if count == 1 && !capped => "1 result".to_owned(),
-        None => format!("{}{plus} results", group_thousands(count)),
+        None if count == 1 && !capped => crate::i18n::tr("1 result").to_owned(),
+        None => crate::i18n::fill("{n} results", &[("n", &format!("{}{plus}", group_thousands(count)))]),
     }
 }
 

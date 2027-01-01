@@ -50,12 +50,12 @@ impl Page {
 
     fn title(self) -> &'static str {
         match self {
-            Page::General => "General",
-            Page::Appearance => "Appearance",
-            Page::Network => "Network & TLS",
+            Page::General => crate::i18n::tr("General"),
+            Page::Appearance => crate::i18n::tr("Appearance"),
+            Page::Network => crate::i18n::tr("Network & TLS"),
             Page::Git => "Git",
-            Page::Shortcuts => "Shortcuts",
-            Page::About => "About",
+            Page::Shortcuts => crate::i18n::tr("Shortcuts"),
+            Page::About => crate::i18n::tr("About"),
         }
     }
 
@@ -95,7 +95,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     let mut items = column![
-        container(text("Settings").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text)).padding(Padding {
+        container(text(crate::i18n::tr("Settings")).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text)).padding(Padding {
             left: SPACE_MD,
             bottom: SPACE_LG,
             ..Padding::ZERO
@@ -150,7 +150,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
     let head = row![
         text(page.title()).size(TEXT_LG).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
         Space::new().width(Length::Fill),
-        tooltip::tooltip(t, close, "Close", Some("Esc".to_owned())),
+        tooltip::tooltip(t, close, crate::i18n::tr("Close"), Some("Esc".to_owned())),
     ]
     .align_y(Alignment::Center);
     let content = match page {

@@ -11,13 +11,13 @@ use crate::{
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let Some(resp) = &tab.response else {
-        return kv_table::empty_state("No response yet.");
+        return kv_table::empty_state(crate::i18n::tr("No response yet."));
     };
 
     let cookies = set_cookies(&resp.headers);
 
     if cookies.is_empty() {
-        return kv_table::empty_state("No Set-Cookie headers in this response.");
+        return kv_table::empty_state(crate::i18n::tr("No Set-Cookie headers in this response."));
     }
 
     let mut col = column![].spacing(0);
@@ -34,7 +34,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .width(32)
                 .padding([3, 4]),
                 container(
-                    text("Name")
+                    text(crate::i18n::tr("Name"))
                         .size(10)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),
@@ -42,7 +42,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .width(180)
                 .padding([3, 4]),
                 container(
-                    text("Value")
+                    text(crate::i18n::tr("Value"))
                         .size(10)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),

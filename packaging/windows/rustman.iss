@@ -10,12 +10,12 @@
 ;   or:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\rustman.iss
 ;
 ; CI overrides version and arch:
-;   ISCC.exe /DMyAppVersion=0.4.1 /DMyArch=x86_64 packaging\windows\rustman.iss
+;   ISCC.exe /DMyAppVersion=0.4.2 /DMyArch=x86_64 packaging\windows\rustman.iss
 ;
 ; Keep MyAppVersion in sync with Cargo.toml when building by hand.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.1"
+  #define MyAppVersion "0.4.2"
 #endif
 #ifndef MyArch
   #define MyArch "x86_64"

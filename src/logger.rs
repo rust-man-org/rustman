@@ -29,7 +29,7 @@ impl Log for Logger {
         }
         let line = format!(
             "{} {} {}: {}\n",
-            chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f"),
             record.level(),
             record.target(),
             record.args()

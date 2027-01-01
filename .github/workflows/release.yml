@@ -126,7 +126,7 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
@@ -163,6 +163,16 @@ jobs:
         # can never pick the CLI archive instead of the app.
         run: tar czf rustman-cli-${{ matrix.arch }}-linux.tar.gz -C target/release rustman-cli
 
+      - name: Package .deb
+        # Cargo.toml's deb metadata leaves out the updater (apt owns upgrades)
+        # and keeps the mcp feature, so the package still has agent access.
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DEB_ARCH: ${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb -o "rustman_${VERSION}_${DEB_ARCH}.deb"
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -172,6 +182,7 @@ jobs:
             Rustman-linux-${{ matrix.arch }}.AppImage
             Rustman-linux-${{ matrix.arch }}.AppImage.zsync
             rustman-cli-${{ matrix.arch }}-linux.tar.gz
+            rustman_${{ needs.prepare.outputs.version }}_${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}.deb
 
   # ── Rustman iced · macOS universal binary ────────────────────────────────────
   build-macos-iced:
@@ -192,7 +203,7 @@ jobs:
           echo "Patched Cargo.toml to $VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
@@ -329,7 +340,7 @@ jobs:
           Write-Host "Patched Cargo.toml to $env:VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
@@ -414,7 +425,7 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
             --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg' \
             --pattern '*.AppImage' --pattern '*.AppImage.zsync' \
-            --pattern '*-setup-*.exe'
+            --pattern '*.deb' --pattern '*-setup-*.exe'
           (cd assets && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
 

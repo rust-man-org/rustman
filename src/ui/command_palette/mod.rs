@@ -78,7 +78,7 @@ fn text_room(end: &End) -> f32 {
         End::None => enter,
         End::Shortcut(keys) => cap(keys).max(enter),
         End::Status { code, ago } => {
-            let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
+            let status = if *code == 0 { crate::i18n::tr("Error").to_owned() } else { code.to_string() };
             let texts = Measured::new(status, TEXT_SM, Face::Regular).width() + Measured::new(ago.as_str(), TEXT_SM, Face::Regular).width();
             texts + 2.0 * SPACE_LG + enter
         }
@@ -154,7 +154,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let muted = t.on_raised.text_muted;
-    let field = text_input("Search requests, tabs, history and commands", &state.palette_query)
+    let field = text_input(crate::i18n::tr("Search requests, tabs, history and commands"), &state.palette_query)
         .id(SEARCH_ID)
         .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
         .on_submit(Message::Palette(PaletteMsg::Confirm))
@@ -194,7 +194,7 @@ fn rule<'a>(t: &'static Tokens) -> Element<'a, Message> {
 
 fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a, Message> {
     if hits.is_empty() {
-        return container(text("No matches").size(TEXT_SM).color(t.on_raised.text_muted))
+        return container(text(crate::i18n::tr("No matches")).size(TEXT_SM).color(t.on_raised.text_muted))
             .padding([SPACE_XL, SPACE_XL])
             .into();
     }
@@ -292,7 +292,7 @@ fn end<'a>(t: &'static Tokens, end: &'a End, selected: bool) -> Element<'a, Mess
         ..Padding::ZERO
     });
     if let End::Status { code, ago } = end {
-        let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
+        let status = if *code == 0 { crate::i18n::tr("Error").to_owned() } else { code.to_string() };
         items = items
             .push(text(status).size(TEXT_SM).color(raised_status(t, *code)))
             .push(text(ago.as_str()).size(TEXT_SM).color(r.text_muted));

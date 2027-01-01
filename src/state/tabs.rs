@@ -11,6 +11,7 @@ use crate::domain::{
     response::HttpResponse,
 };
 use crate::jobs::{JobKind, JobManager};
+use crate::message::{KvField, Rows};
 
 #[derive(Debug, Default)]
 pub struct WsState {
@@ -166,6 +167,8 @@ pub struct RequestTabState {
     pub jwt_secret: String,
     pub jwt_subject: String,
     pub jwt_algo: String,
+    /// This request's own timeout in ms, as typed; empty uses the app's.
+    pub timeout_text: String,
     pub pre_request_editor: CodeEditor,
     pub test_editor: CodeEditor,
     pub active_request_tab: crate::message::RequestTab,
@@ -241,13 +244,9 @@ pub struct RequestTabState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditKind {
     Url,
-    /// A row's field, by the row's id.
-    HeaderKey(String),
-    HeaderValue(String),
-    ParamKey(String),
-    ParamValue(String),
-    HeadersBulk,
-    ParamsBulk,
+    /// A header's or param's cell, by the row's id.
+    Cell(Rows, KvField, String),
+    Bulk(Rows),
     Bearer,
     BasicUser,
     BasicPass,
@@ -256,6 +255,7 @@ pub enum EditKind {
     Cookie,
     JwtSecret,
     JwtSubject,
+    Timeout,
     /// A form row's field, by the row's id.
     FormKey(String),
     FormValue(String),
@@ -295,6 +295,7 @@ pub struct EditSnapshot {
     jwt_secret: String,
     jwt_subject: String,
     jwt_algo: String,
+    timeout_text: String,
     body_type: BodyType,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
@@ -328,6 +329,7 @@ impl EditSnapshot {
             &self.jwt_secret,
             &self.jwt_subject,
             &self.jwt_algo,
+            &self.timeout_text,
         ];
         let form = self.form_fields.as_ref().map_or(0, |form| {
             form.iter()
@@ -412,6 +414,7 @@ impl RequestTabState {
                 pre_request: self.pre_request_editor.content(),
                 test: self.test_editor.content(),
             },
+            timeout_ms: self.timeout_ms(),
         }
     }
 
@@ -489,6 +492,7 @@ impl RequestTabState {
             jwt_secret: String::new(),
             jwt_subject: String::new(),
             jwt_algo: "HS256".to_owned(),
+            timeout_text: String::new(),
             pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
             test_editor: make_code_editor(text.test_script, "txt"),
             active_request_tab: crate::message::RequestTab::Params,
@@ -557,6 +561,7 @@ impl RequestTabState {
             jwt_secret: self.jwt_secret.clone(),
             jwt_subject: self.jwt_subject.clone(),
             jwt_algo: self.jwt_algo.clone(),
+            timeout_text: self.timeout_text.clone(),
             body_type: self.body_type.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
@@ -598,6 +603,7 @@ impl RequestTabState {
             jwt_secret: replace(&mut self.jwt_secret, s.jwt_secret),
             jwt_subject: replace(&mut self.jwt_subject, s.jwt_subject),
             jwt_algo: replace(&mut self.jwt_algo, s.jwt_algo),
+            timeout_text: replace(&mut self.timeout_text, s.timeout_text),
             body_type,
             form_fields,
             body,
@@ -850,15 +856,11 @@ impl RequestTabState {
             .update(&iced_code_editor::Message::Paste(text))
     }
 
-    /// Re-applies the current palette to **every** code editor this tab owns.
-    ///
-    /// All of them must be included. This used to re-theme only `body_editor` and
-    /// `response_editor`, so after a theme change the two Scripts-tab editors
-    /// kept rendering with the previous palette — wrong background, gutter and
-    /// selection colours — until the app was restarted and they were rebuilt
-    /// from the persisted theme (issue #38).
-    pub fn sync_editor_themes(&mut self) {
+    /// Re-applies the palette and language to every code editor this tab owns:
+    /// editors take both at construction.
+    pub fn sync_editor_looks(&mut self) {
         let style = crate::ui::theme::Palette::code_editor_style();
+        let language = crate::i18n::for_editor();
         for editor in [
             &mut self.body_editor,
             &mut self.graphql_variables_editor,
@@ -867,10 +869,17 @@ impl RequestTabState {
             &mut self.test_editor,
         ] {
             editor.set_theme(style);
+            editor.set_language(language);
         }
         for viewer in self.form_viewers.values_mut() {
-            viewer.apply_theme(style);
+            viewer.editor.set_theme(style);
+            viewer.editor.set_language(language);
         }
+    }
+
+    /// The timeout as typed, `None` when it isn't a number.
+    pub fn timeout_ms(&self) -> Option<u64> {
+        self.timeout_text.trim().parse().ok()
     }
 
     pub fn is_websocket(&self) -> bool {
@@ -899,6 +908,7 @@ impl RequestTabState {
             jwt_secret: req.jwt_secret.clone(),
             jwt_subject: req.jwt_subject.clone(),
             jwt_algo: req.jwt_algo.clone(),
+            timeout_text: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
             ..Self::from_parts(EditorText {
                 url,
@@ -972,6 +982,7 @@ impl RequestTabState {
             jwt_secret: snap.jwt_secret,
             jwt_subject: snap.jwt_subject,
             jwt_algo: snap.jwt_algo,
+            timeout_text: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
@@ -986,6 +997,10 @@ impl RequestTabState {
             })
         }
     }
+}
+
+fn timeout_text(ms: Option<u64>) -> String {
+    ms.map_or_else(String::new, |ms| ms.to_string())
 }
 
 /// What a new tab's editors open on.
@@ -1159,10 +1174,6 @@ impl FormValueEditor {
         Some((start, end))
     }
 
-    fn apply_theme(&mut self, style: iced_code_editor::Style) {
-        self.editor.set_theme(style);
-    }
-
     fn invalidate(&mut self) {
         self.editor.invalidate_render_cache();
     }
@@ -1302,9 +1313,20 @@ pub fn has_json_shape(content: &str) -> bool {
 
 /// Create a themed CodeEditor for the given content and syntax.
 pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
-    use crate::ui::theme::{MONO, Palette};
+    use crate::ui::theme::{MONO, MONO_BYTES, Palette};
+
+    // Session restore runs before iced registers application fonts. Load the
+    // same borrowed bytes early so editors never cache fallback glyph widths.
+    static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
+    LOAD_FONTS.call_once(|| {
+        let mut fonts = iced::advanced::graphics::text::font_system().write().expect("font system lock poisoned");
+        fonts.load_font(std::borrow::Cow::Borrowed(MONO_BYTES));
+        crate::ui::fonts::offer_cjk_as_medium(fonts.raw().db_mut());
+    });
+
     let mut ed = CodeEditor::new(content, syntax);
     ed.set_theme(Palette::code_editor_style());
+    ed.set_language(crate::i18n::for_editor());
     ed.set_font(MONO);
     ed.set_font_size(crate::ui::theme::TEXT_MD, true);
     ed.set_line_height(crate::ui::theme::EDITOR_LINE_HEIGHT);
@@ -1461,6 +1483,8 @@ pub struct TabSnapshot {
     pub jwt_algo: String,
     pub pre_request_script: String,
     pub test_script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
     pub saved_as: Option<(String, String)>,
     #[serde(default)]
     pub active_request_tab: crate::message::RequestTab,
@@ -1501,6 +1525,7 @@ impl From<&RequestTabState> for TabSnapshot {
             jwt_algo: t.jwt_algo.clone(),
             pre_request_script: t.pre_request_editor.content(),
             test_script: t.test_editor.content(),
+            timeout_ms: t.timeout_ms(),
             saved_as: t.saved_as.clone(),
             active_request_tab: t.active_request_tab.clone(),
             active_response_tab: t.active_response_tab.clone(),
@@ -1891,6 +1916,15 @@ mod session_round_trip_tests {
         let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
         let restored = make_code_editor(&decoded.body, "json");
         restored.content()
+    }
+
+    #[test]
+    fn json_punctuation_uses_jetbrains_mono_before_first_draw() {
+        let editor = make_code_editor(r#"{"a":1,"b":2}"#, "json");
+        // JetBrains Mono advances each ASCII glyph by 0.6 em.
+        let expected = 0.6 * editor.font_size();
+        let actual = editor.char_width();
+        assert!((actual - expected).abs() < 0.01, "expected {expected}, got {actual}");
     }
 
     #[test]

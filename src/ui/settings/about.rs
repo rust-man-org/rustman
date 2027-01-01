@@ -23,7 +23,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
             column![
                 text(format!("Rustman {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
-                text("A native API client. Everything stays on this machine: no account, no telemetry.")
+                text(crate::i18n::tr("A native API client. Everything stays on this machine: no account, no telemetry."))
                     .size(TEXT_SM)
                     .color(t.on_raised.text_muted),
             ]
@@ -32,12 +32,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),
         row![
-            link("Source on GitHub", REPOSITORY.to_owned()),
-            link("Report a bug", ISSUES.to_owned()),
-            link("Open log folder", state.data_dir.to_string_lossy().into_owned()),
+            link(crate::i18n::tr("Source on GitHub"), REPOSITORY.to_owned()),
+            link(crate::i18n::tr("Report a bug"), ISSUES.to_owned()),
+            link(crate::i18n::tr("Open log folder"), state.data_dir.to_string_lossy().into_owned()),
         ]
         .spacing(SPACE_MD),
-        iced::widget::button(text("Built in Rust with iced").size(TEXT_SM).color(t.text_subtle))
+        iced::widget::button(text(crate::i18n::tr("Built in Rust with iced")).size(TEXT_SM).color(t.text_subtle))
             .on_press(Message::Settings(SettingsMsg::CreatorTapped))
             .padding(0)
             .style(|_, _| iced::widget::button::Style::default()),
@@ -59,24 +59,24 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
     use crate::message::UpdateMsg;
     let busy = matches!(state.update, UpdateState::Checking | UpdateState::Installing);
     let status = match &state.update {
-        UpdateState::Idle => "Not checked yet",
-        UpdateState::Checking => "Checking…",
-        UpdateState::Available(_) => "An update is available",
-        UpdateState::Installing => "Downloading the update…",
-        UpdateState::Ready(_) => "Installed. Restart to use it.",
-        UpdateState::UpToDate => "You're on the latest version",
-        UpdateState::Failed(_) => "The last check failed",
+        UpdateState::Idle => crate::i18n::tr("Not checked yet"),
+        UpdateState::Checking => crate::i18n::tr("Checking…"),
+        UpdateState::Available(_) => crate::i18n::tr("An update is available"),
+        UpdateState::Installing => crate::i18n::tr("Downloading the update…"),
+        UpdateState::Ready(_) => crate::i18n::tr("Installed. Restart to use it."),
+        UpdateState::UpToDate => crate::i18n::tr("You're on the latest version"),
+        UpdateState::Failed(_) => crate::i18n::tr("The last check failed"),
     };
-    let check = button_on(t, Surface::Raised, "Check for updates", Variant::Secondary, Size::Regular)
+    let check = button_on(t, Surface::Raised, crate::i18n::tr("Check for updates"), Variant::Secondary, Size::Regular)
         .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
     super::rows(
         t,
         vec![
-            super::setting_row(t, "Updates", status, check),
+            super::setting_row(t, crate::i18n::tr("Updates"), status, check),
             super::setting_row(
                 t,
-                "Check on launch",
-                "Off means no network at all when Rustman starts.",
+                crate::i18n::tr("Check on launch"),
+                crate::i18n::tr("Off means no network at all when Rustman starts."),
                 super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
             ),
         ],
@@ -93,7 +93,7 @@ fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
     };
     container(
         column![
-            text("Built by Animesh, open to work and freelance gigs.").size(TEXT_SM).color(t.text),
+            text(crate::i18n::tr("Built by Animesh, open to work and freelance gigs.")).size(TEXT_SM).color(t.text),
             row![
                 link("github.com/animeshchaudhri", "https://github.com/animeshchaudhri"),
                 link("ac04@duck.com", "mailto:ac04@duck.com"),

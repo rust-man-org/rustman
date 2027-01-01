@@ -3,6 +3,7 @@ name = "rustman-formats"
 description = "Rustman's import and export formats: cURL, HTTPie, Postman, OpenAPI and native"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -14,10 +15,11 @@ base64.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
+serde-saphyr.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+serde-saphyr = { workspace = true, features = ["serialize"] }
 rustman-testkit.workspace = true
 
 [lints]

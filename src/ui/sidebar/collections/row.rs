@@ -239,7 +239,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
     let mut buttons = row![].align_y(Alignment::Center);
     if let RowKind::Collection { refreshable: true, .. } = item.kind {
         let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(refresh_message(item.id.clone()));
-        buttons = buttons.push(tooltip(t, refresh, "Refresh from source", None));
+        buttons = buttons.push(tooltip(t, refresh, crate::i18n::tr("Refresh from source"), None));
     }
     container(buttons.push(more))
         .width(Length::Fill)
@@ -256,7 +256,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
 fn rename_row(cx: &Context<'_>, row: &Row) -> Element<'static, Message> {
     let t = cx.t;
     let indent = SPACE_MD + row.depth as f32 * INDENT;
-    let input = text_input("Name", &row.name)
+    let input = text_input(crate::i18n::tr("Name"), &row.name)
         .id(rename_input_id())
         .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
         .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
@@ -285,7 +285,7 @@ fn empty_row(
 ) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_SM),
-        text("Add a request").size(TEXT_MD),
+        text(crate::i18n::tr("Add a request")).size(TEXT_MD),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);

@@ -7,7 +7,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
-use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel};
+use crate::message::{AppMsg, CommandMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel, SocketMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
@@ -15,6 +15,7 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
+use rustman_core::template::Builtins;
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
@@ -67,7 +68,7 @@ pub fn view<'a>(
 fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let editor = text_editor(&tab.url_editor)
         .id(URL_EDITOR_ID)
-        .placeholder("Enter a URL, or paste a cURL command")
+        .placeholder(crate::i18n::tr("Enter a URL, or paste a cURL command"))
         .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
         .font(MONO)
         .size(TEXT_MD)
@@ -171,27 +172,27 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     if tab.is_loading {
         return tooltip(
             t,
-            hero("Cancel", Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
-            "Cancel",
+            hero(crate::i18n::tr("Cancel"), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
+            crate::i18n::tr("Cancel"),
             Some("Esc".to_owned()),
         );
     }
     let ready = !tab.url.trim().is_empty();
     tooltip(
         t,
-        hero("Send", Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
-        "Send",
+        hero(crate::i18n::tr("Send"), Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
+        crate::i18n::tr("Send"),
         Some(shortcut("Enter")),
     )
 }
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.ws.connected {
-        ("Disconnect", Variant::Secondary, Some(RequestMsg::WsDisconnect))
+        (crate::i18n::tr("Disconnect"), Variant::Secondary, Some(RequestMsg::Socket(SocketMsg::Disconnect)))
     } else if tab.ws.connecting {
-        ("Connecting…", Variant::Primary, None)
+        (crate::i18n::tr("Connecting…"), Variant::Primary, None)
     } else {
-        ("Connect", Variant::Primary, Some(RequestMsg::WsConnect))
+        (crate::i18n::tr("Connect"), Variant::Primary, Some(RequestMsg::Socket(SocketMsg::Connect)))
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))
@@ -205,11 +206,11 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
         menu::panel(
             t,
             vec![
-                Item::new("Import cURL / HTTPie…", Message::Request(RequestMsg::OpenImportDialog))
+                Item::new(crate::i18n::tr("Import cURL / HTTPie…"), Message::Request(RequestMsg::Command(CommandMsg::OpenDialog)))
                     .icon(icons::import())
                     .shortcut(shortcut("I"))
                     .into(),
-                Item::new("Copy as cURL", Message::Request(RequestMsg::ExportCurl))
+                Item::new(crate::i18n::tr("Copy as cURL"), Message::Request(RequestMsg::ExportCurl))
                     .icon(icons::curl())
                     .shortcut(shortcut("E"))
                     .into(),
@@ -220,7 +221,7 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Import cURL, copy as cURL",
+        crate::i18n::tr("Import cURL, copy as cURL"),
         None,
     )
 }
@@ -233,7 +234,7 @@ fn env_menu<'a>(
 ) -> Element<'a, Message> {
     let (dot, name) = match env {
         Some(e) => (t.status.success, e.name.as_str()),
-        None => (t.text_subtle, "No environment"),
+        None => (t.text_subtle, crate::i18n::tr("No environment")),
     };
     let trigger = iced::widget::button(
         row![
@@ -257,7 +258,7 @@ fn env_menu<'a>(
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Environment",
+        crate::i18n::tr("Environment"),
         None,
     )
 }
@@ -287,10 +288,10 @@ fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnviro
                 .into()
         })
         .collect();
-    entries.push(Item::new("No environment", select("")).checked(active.is_none()).into());
+    entries.push(Item::new(crate::i18n::tr("No environment"), select("")).checked(active.is_none()).into());
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Manage environments…", Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
+        Item::new(crate::i18n::tr("Manage environments…"), Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
             .icon(icons::environments())
             .into(),
     );
@@ -308,7 +309,7 @@ fn expanded_url<'a>(
     if ws || env.is_none() || !tab.url.contains("{{") {
         return None;
     }
-    let mut url = rustman_core::template::resolve_url(&tab.url, env);
+    let mut url = rustman_core::template::resolve_url_with(&tab.url, env, Builtins::Keep);
     if url.len() > PREVIEW_MAX_BYTES {
         url = format!("{}…", rustman_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
     }

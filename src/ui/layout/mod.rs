@@ -26,6 +26,7 @@ pub(crate) use tab_bar::{reveal_active_tab, sync_strip_labels};
 use style::{canvas_style, icon_btn_style};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
+    crate::i18n::select(state.language);
     let t = state.tokens();
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested
@@ -46,6 +47,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         |direction| Message::Window(WindowMsg::DragResize(direction)),
     );
 
+    #[cfg(feature = "mcp")]
+    if let Some(call) = &state.chrome.mcp_pending {
+        let modal = dialogs::agent_dialog(state, call);
+        return iced::widget::stack![root, iced::widget::container(modal).id(MODAL_ID)].into();
+    }
     let modal = if state.palette_open {
         crate::ui::command_palette::view(state)
     } else if state.close_confirm_tab.is_some() {
@@ -111,14 +117,14 @@ type RailIcon = (SidebarPanel, fn() -> Text<'static>, &'static str);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 4] = [
-        (SidebarPanel::Collections, icons::collections, "Collections"),
-        (SidebarPanel::History, icons::history, "History"),
+        (SidebarPanel::Collections, icons::collections, crate::i18n::tr("Collections")),
+        (SidebarPanel::History, icons::history, crate::i18n::tr("History")),
         (
             SidebarPanel::Environments,
             icons::environments,
-            "Environments",
+            crate::i18n::tr("Environments"),
         ),
-        (SidebarPanel::Git, icons::git_branch, "Source Control"),
+        (SidebarPanel::Git, icons::git_branch, crate::i18n::tr("Source Control")),
     ];
 
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
@@ -138,7 +144,7 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
                 icons::settings(),
                 Message::Settings(crate::message::SettingsMsg::PageSelected(crate::ui::settings::Page::General)),
                 settings_active,
-                "Settings"
+                crate::i18n::tr("Settings")
             ),
         ]
         .height(Length::Fill)
@@ -188,9 +194,9 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
     let btn = tip_at(
         btn,
         if collapsed {
-            "Expand sidebar"
+            crate::i18n::tr("Expand sidebar")
         } else {
-            "Collapse sidebar"
+            crate::i18n::tr("Collapse sidebar")
         },
         iced::widget::tooltip::Position::Right,
     );
@@ -368,7 +374,8 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
     let content: Element<Message> = match tab.active_request_tab {
-        RequestTab::Params | RequestTab::Settings => request::params::view(tab, t),
+        RequestTab::Params => request::params::view(tab, t),
+        RequestTab::Settings => request::settings::view(tab, state.request_timeout()),
         RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t),
         RequestTab::Body => request::body::view(tab),
         RequestTab::Auth => request::auth::view(tab),

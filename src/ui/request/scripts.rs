@@ -21,13 +21,13 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         script_section_header(
-            "Pre-request Script",
-            "Runs before each request · env(), set_header()"
+            crate::i18n::tr("Pre-request Script"),
+            crate::i18n::tr("Runs before each request · env(), set_header()")
         ),
         container(pre_request).height(Length::FillPortion(1)),
         script_section_header(
-            "Test Script",
-            "Runs after response · use test(name, condition)"
+            crate::i18n::tr("Test Script"),
+            crate::i18n::tr("Runs after response · use test(name, condition)")
         ),
         container(test).height(Length::FillPortion(1)),
     ]

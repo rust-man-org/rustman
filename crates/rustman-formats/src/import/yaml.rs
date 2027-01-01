@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
+use serde_saphyr::{DuplicateKeyPolicy, NonFiniteFloatPolicy};
 
 /// Values a document may hold per byte of its text. An alias repeats the
 /// whole subtree of its anchor, so without a budget a few KB of aliases can
@@ -14,19 +15,37 @@ const VALUES_PER_BYTE: usize = 16;
 /// Values any one document may hold: under 500 MB of them.
 const MAX_VALUES: usize = 1 << 22;
 
-/// The YAML scanner does work for every open `[` or `{` on each token, which
-/// makes deep flow nesting quadratic. `serde_yaml` refuses anything nested
-/// deeper than this anyway, but only after scanning all of it.
-const MAX_FLOW_DEPTH: usize = 128;
+/// Parsing recurses, so deeper documents could overflow the stack.
+const MAX_DEPTH: usize = 64;
 
 pub(super) fn to_json(text: &str) -> Result<Value, String> {
-    if nests_deeper_than(text, MAX_FLOW_DEPTH) {
-        return Err(format!("nested more than {MAX_FLOW_DEPTH} levels deep"));
+    if nests_deeper_than(text, MAX_DEPTH) {
+        return Err(format!("nested more than {MAX_DEPTH} levels deep"));
     }
     let budget = Cell::new(text.len().saturating_mul(VALUES_PER_BYTE).min(MAX_VALUES));
-    Budgeted(&budget)
-        .deserialize(serde_yaml::Deserializer::from_str(text))
-        .map_err(|e| e.to_string())
+    // `yes`, `010` and `1_000` are text someone typed, not values to convert.
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_depth: MAX_DEPTH,
+            // The budget above bounds these, in proportion to the text.
+            max_events: usize::MAX,
+            max_nodes: usize::MAX,
+            max_aliases: usize::MAX,
+            max_anchors: usize::MAX,
+            max_total_scalar_bytes: usize::MAX,
+            enforce_alias_anchor_ratio: false,
+        },
+        duplicate_keys: DuplicateKeyPolicy::LastWins,
+        strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        non_finite_float_policy: NonFiniteFloatPolicy::PassThrough,
+        with_snippet: false,
+    };
+    serde_saphyr::with_deserializer_from_str_with_options(text, options, |deserializer| {
+        Budgeted(&budget).deserialize(deserializer)
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// Counts brackets inside strings and comments too, so it never undercounts.
@@ -139,20 +158,62 @@ mod tests {
     #[test]
     fn reads_yaml_as_serde_json_would() {
         let text = "a: [1, -2, 3.5, .inf, true, null, x]\n200: {b: ~}\nc: &c [y]\nd: *c\n";
-        let expected: Value = serde_yaml::from_str(text).unwrap();
+        let expected = json!({
+            "a": [1, -2, 3.5, null, true, null, "x"],
+            "200": {"b": null},
+            "c": ["y"],
+            "d": ["y"],
+        });
         assert_eq!(to_json(text).unwrap(), expected);
-        assert_eq!(expected["d"], json!(["y"]));
+    }
+
+    #[test]
+    fn plain_text_that_only_resembles_a_value_stays_text() {
+        for text in [
+            "yes",
+            "no",
+            "on",
+            "y",
+            "010",
+            "007",
+            "1_000",
+            "2026-01-01",
+            "12:30",
+            "1.2.3",
+        ] {
+            assert_eq!(
+                to_json(&format!("a: {text}")).unwrap(),
+                json!({ "a": text })
+            );
+        }
+        assert_eq!(to_json("a: 1\na: 2").unwrap(), json!({"a": 2}));
+        assert_eq!(
+            to_json("x: &x {b: 1}\ny:\n  <<: *x\n  c: 2").unwrap()["y"],
+            json!({"b": 1, "c": 2})
+        );
     }
 
     #[test]
     fn deep_flow_nesting_is_refused_before_parsing() {
-        let deep = format!("a: {}1{}", "[".repeat(129), "]".repeat(129));
+        let deep = format!("a: {}1{}", "[".repeat(65), "]".repeat(65));
         assert_eq!(
             to_json(&deep).unwrap_err(),
-            "nested more than 128 levels deep"
+            "nested more than 64 levels deep"
         );
-        let fine = format!("a: {}1{}", "[".repeat(100), "]".repeat(100));
+        let fine = format!("a: {}1{}", "[".repeat(60), "]".repeat(60));
         assert!(to_json(&fine).is_ok());
+    }
+
+    #[test]
+    fn deep_block_nesting_is_an_error_not_a_stack_overflow() {
+        let block = |depth: usize| -> String {
+            (0..depth)
+                .map(|i| format!("{}a:\n", " ".repeat(i)))
+                .collect()
+        };
+        assert!(to_json(&block(60)).is_ok());
+        assert!(to_json(&block(2_000)).is_err());
+        assert!(to_json(&"- ".repeat(50_000)).is_err());
     }
 
     #[test]

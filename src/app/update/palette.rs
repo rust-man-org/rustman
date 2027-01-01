@@ -107,7 +107,7 @@ fn corpus(state: &AppState) -> Corpus<'_> {
         open,
         requests,
         history: &state.history,
-        now_ms: chrono::Utc::now().timestamp_millis(),
+        now_ms: rustman_core::time::now_millis(),
     }
 }
 

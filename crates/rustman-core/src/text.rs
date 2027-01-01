@@ -20,8 +20,44 @@ pub fn is_json_document(text: &str) -> bool {
 
 /// `text` re-indented as JSON, or `None` when it isn't JSON.
 pub fn pretty_json(text: &str, use_tabs: bool) -> Option<String> {
+    if text.trim_start().starts_with('[') {
+        // Large API results commonly contain thousands of independent rows.
+        // Keep one row alive at a time, including its nested objects.
+        let mut input = serde_json::Deserializer::from_str(text);
+        let mut output = Vec::with_capacity(text.len());
+        let indent: &[u8] = if use_tabs { b"\t" } else { b"  " };
+        let formatter = serde_json::ser::PrettyFormatter::with_indent(indent);
+        let mut writer = serde_json::Serializer::with_formatter(&mut output, formatter);
+        serde::Deserializer::deserialize_seq(&mut input, ArrayWriter(&mut writer)).ok()?;
+        input.end().ok()?;
+        return String::from_utf8(output).ok();
+    }
     let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
     Some(pretty_value(&value, use_tabs))
+}
+
+struct ArrayWriter<S>(S);
+
+impl<'de, S: serde::Serializer> serde::de::Visitor<'de> for ArrayWriter<S> {
+    type Value = S::Ok;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON array")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut input: A,
+    ) -> Result<Self::Value, A::Error> {
+        use serde::de::Error as _;
+        use serde::ser::SerializeSeq as _;
+
+        let mut out = self.0.serialize_seq(None).map_err(A::Error::custom)?;
+        while let Some(item) = input.next_element::<serde_json::Value>()? {
+            out.serialize_element(&item).map_err(A::Error::custom)?;
+        }
+        out.end().map_err(A::Error::custom)
+    }
 }
 
 /// `value` printed one member per line, indented by two spaces or a tab.
@@ -99,6 +135,26 @@ mod tests {
         );
         assert_eq!(pretty_json("{\"a\":1}", true).unwrap(), "{\n\t\"a\": 1\n}");
         assert_eq!(pretty_json("not json", false), None);
+    }
+
+    #[test]
+    fn streaming_arrays_match_whole_document_formatting() {
+        for raw in [
+            " [] ",
+            "[null, true, 1e4, [], {}]",
+            r#"[{"z":"あ","x":[1,2],"z":"a\nb"}]"#,
+        ] {
+            let expected = serde_json::from_str(raw).unwrap();
+            for tabs in [true, false] {
+                assert_eq!(
+                    pretty_json(raw, tabs).unwrap(),
+                    pretty_value(&expected, tabs)
+                );
+            }
+        }
+        for bad in ["[", "[1,", "[1,]", "[1] false", "[{}] []"] {
+            assert_eq!(pretty_json(bad, false), None);
+        }
     }
 
     #[test]

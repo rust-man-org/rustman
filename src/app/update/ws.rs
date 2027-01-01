@@ -171,7 +171,7 @@ mod tests {
             is_active: true,
         }];
         state.tabs.active_tab_mut().set_url("wss://{{host}}/socket".to_owned());
-        let _ = crate::app::update::update(&mut state, Message::Request(crate::message::RequestMsg::WsConnect));
+        let _ = crate::app::update::update(&mut state, Message::Request(crate::message::RequestMsg::Socket(crate::message::SocketMsg::Connect)));
         assert_eq!(state.tabs.active_tab().ws.url, "wss://echo.example/socket");
     }
 }

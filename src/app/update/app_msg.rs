@@ -1,4 +1,5 @@
 use iced::Task;
+use rustman_core::run::timeout_or;
 use rustman_core::script::run_tests;
 use rustman_core::store::HistoryStore;
 
@@ -7,11 +8,12 @@ use crate::app::scripting::{Engine, save_env_changes};
 use crate::app::session::{AUTOSAVE_PAUSE, persist_session, save_before_exit};
 use crate::domain::collection::SavedRequest;
 use crate::domain::history::HistoryEntry;
+use crate::domain::model::Request;
 use crate::domain::response::{BinaryPreviewKind, HttpResponse};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message};
 use crate::services::http::HttpResult;
-use crate::state::tabs::TestResult;
+use crate::state::tabs::{RequestTabState, ResponsePreview, TestResult};
 
 /// Largest binary response, in bytes, we will try to render a rich preview for.
 ///
@@ -19,6 +21,13 @@ use crate::state::tabs::TestResult;
 /// download would tie up a blocking worker and can exhaust memory. Past this
 /// the UI shows the plain "too large to preview" note instead.
 const PREVIEW_BYTE_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Bodies up to this size are laid out at once. Handing them to another
+/// thread would blank the viewer for a moment on every send.
+const LAID_OUT_AT_ONCE: usize = 64 * 1024;
+
+/// Entries the sidebar keeps.
+const HISTORY_SHOWN: usize = 100;
 
 /// What a response shows besides its raw body.
 enum Preview {
@@ -70,112 +79,135 @@ fn nothing_left_to_write(state: &AppState) -> bool {
     !state.git.jobs.is_busy()
 }
 
+/// Shows a response in the tab that sent it, runs the test scripts on it and
+/// records it in the history. A reply to a send since replaced is dropped.
+fn receive_response(state: &mut AppState, generation: u64, result: HttpResult) -> Task<Message> {
+    let HttpResult { tab_id, env_id, request, response } = result;
+    let timeout = timeout_or(request.timeout_ms, state.request_timeout());
+    let Some(tab) = state.tabs.get_mut(&tab_id).filter(|t| t.jobs.is_current(JobKind::Request, generation)) else {
+        return Task::none();
+    };
+    let global_test_script = state.global_test_editor.text();
+    let env = state.environments.iter_mut().find(|e| Some(&e.id) == env_id.as_ref());
+    let scripts = run_tests(&Engine, &global_test_script, &request, &response, env);
+    let (status, duration_ms) = (response.status, response.duration_ms);
+
+    tab.is_loading = false;
+    tab.test_results = scripts.tests.iter().map(|t| TestResult { name: t.name.clone(), passed: t.passed }).collect();
+    tab.script_error.clone_from(&scripts.error);
+    tab.extend_script_logs(scripts.logs.clone());
+    tab.set_response(response, u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX));
+    let preview = prepare_preview(tab);
+
+    save_env_changes(state, env_id.as_deref(), &scripts);
+    record_history(state, request, status, duration_ms);
+    preview
+}
+
+/// Adds what was sent under an id of its own: the tab's id would make every
+/// entry from one tab reopen that tab.
+fn record_history(state: &mut AppState, request: Request, status: u16, duration_ms: u64) {
+    let mut sent = SavedRequest::from(request);
+    sent.id = uuid::Uuid::new_v4().to_string();
+    let entry = HistoryEntry::new(sent, i32::from(status), i64::try_from(duration_ms).unwrap_or(i64::MAX));
+    state.history.insert(0, entry.summary());
+    state.history.truncate(HISTORY_SHOWN);
+    if let Some(store) = &state.store {
+        store.write_with(move |store| store.append_history(entry), |e| Message::App(AppMsg::StoreFailed(e)));
+    }
+}
+
+/// Lays the tab's new response out for its viewer, off the UI thread unless
+/// it is small.
+fn prepare_preview(tab: &mut RequestTabState) -> Task<Message> {
+    tab.response_preview = ResponsePreview::None;
+    tab.viewer_processing = false;
+    let Some(response) = &tab.response else { return Task::none() };
+    let tab_id = tab.id.clone();
+    match Preview::of(response) {
+        Preview::Nothing => Task::none(),
+        Preview::Spreadsheet => {
+            let Some(bytes) = response.binary_data.clone() else { return Task::none() };
+            parse(
+                tab,
+                move || crate::services::spreadsheet::parse_first_sheet(&bytes),
+                |generation, result| AppMsg::SpreadsheetPreviewReady { generation, tab_id, result },
+            )
+        }
+        Preview::Text => {
+            let body = response.body.clone();
+            let use_tabs = tab.body_indent_tabs;
+            let lay_out = move || match rustman_core::text::pretty_json(&body, use_tabs) {
+                Some(text) => (text, true),
+                None => (body, false),
+            };
+            if response.body.len() <= LAID_OUT_AT_ONCE {
+                tab.jobs.cancel(JobKind::Parse);
+                let (text, is_json) = lay_out();
+                show_body(tab, text, is_json);
+                return Task::none();
+            }
+            tab.viewer_processing = true;
+            parse(
+                tab,
+                lay_out,
+                |generation, (content_text, is_json)| AppMsg::ViewerReady { generation, tab_id, content_text, is_json },
+            )
+        }
+    }
+}
+
+fn show_body(tab: &mut RequestTabState, text: String, is_json: bool) {
+    tab.set_viewer_content(text, is_json);
+    tab.html_fallback_text = tab.response.as_ref().and_then(crate::services::format::html_preview_text);
+    tab.viewer_processing = false;
+}
+
+/// Runs `work` on the blocking pool as the tab's parse job, unless a newer
+/// one replaces it first.
+fn parse<T: Send + 'static>(
+    tab: &mut RequestTabState,
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(u64, T) -> AppMsg + Send + 'static,
+) -> Task<Message> {
+    let (generation, cancel) = tab.jobs.start(JobKind::Parse);
+    Task::perform(
+        async move {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => AppMsg::Noop,
+                result = tokio::task::spawn_blocking(work) => {
+                    result.map_or(AppMsg::Noop, |result| done(generation, result))
+                }
+            }
+        },
+        Message::App,
+    )
+}
+
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
-        AppMsg::HttpResponse { generation, result } => {
-            let HttpResult { tab_id, env_id, request, response } = *result;
-            let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
-            let Some(tab) = state.tabs.get_mut(&tab_id) else {
-                return Task::none();
-            };
-            if !tab.jobs.is_current(JobKind::Request, generation) {
-                return Task::none();
-            }
-            tab.is_loading = false;
-            tab.viewer_processing = true;
-            let (status, duration_ms) = (response.status, response.duration_ms);
-            let preview = Preview::of(&response);
-            tab.set_response(response, timeout_ms);
-
-            let global_test_script = state.global_test_editor.text();
-            let env = state.environments.iter_mut().find(|e| Some(&e.id) == env_id.as_ref());
-            let Some(response) = state.tabs.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.response.as_ref()) else {
-                return Task::none();
-            };
-            let scripts = run_tests(&Engine, &global_test_script, &request, response, env);
-            save_env_changes(state, env_id.as_deref(), &scripts);
-
-            // What was sent, under an id of its own: the tab's id would make
-            // every entry from one tab reopen that tab.
-            let mut sent = SavedRequest::from(request);
-            sent.id = uuid::Uuid::new_v4().to_string();
-            let entry = HistoryEntry::new(sent, i32::from(status), i64::try_from(duration_ms).unwrap_or(i64::MAX));
-            state.history.insert(0, entry.summary());
-            if let Some(store) = &state.store {
-                store.write_with(move |store| store.append_history(entry), |e| Message::App(AppMsg::StoreFailed(e)));
-            }
-            if state.history.len() > 100 {
-                state.history.truncate(100);
-            }
-
-            let Some(t) = state.tabs.get_mut(&tab_id) else {
-                return Task::none();
-            };
-            t.test_results = scripts
-                .tests
-                .into_iter()
-                .map(|test| TestResult { name: test.name, passed: test.passed })
-                .collect();
-            t.script_error = scripts.error;
-            t.extend_script_logs(scripts.logs);
-
-            let body = match preview {
-                Preview::Text => t.response.as_ref().map(|r| r.body.clone()).unwrap_or_default(),
-                Preview::Nothing => {
-                    t.response_preview = crate::state::tabs::ResponsePreview::None;
-                    t.viewer_processing = false;
-                    return Task::none();
+        #[cfg(feature = "mcp")]
+        AppMsg::AgentState(id, ready) => {
+            if state.chrome.agent.as_ref().is_some_and(|s| s.pair.id() == id) {
+                if ready {
+                    state.chrome.agent_ready = true;
+                    state.status_message = Some("Agent connected".into());
+                } else {
+                    crate::app::mcp::stop(state);
+                    state.status_message = Some("Agent disconnected".into());
                 }
-                Preview::Spreadsheet => {
-                    t.response_preview = crate::state::tabs::ResponsePreview::None;
-                    t.viewer_processing = false;
-                    let Some(bytes) = t.response.as_ref().and_then(|r| r.binary_data.clone()) else {
-                        return Task::none();
-                    };
-                    let (generation, cancel) = t.jobs.start(JobKind::Parse);
-                    return Task::perform(
-                        async move {
-                            tokio::select! {
-                                biased;
-                                () = cancel.cancelled() => AppMsg::Noop,
-                                parsed = tokio::task::spawn_blocking(move || {
-                                    crate::services::spreadsheet::parse_first_sheet(&bytes)
-                                }) => match parsed {
-                                    Ok(result) => AppMsg::SpreadsheetPreviewReady { generation, tab_id, result },
-                                    Err(_) => AppMsg::Noop,
-                                },
-                            }
-                        },
-                        Message::App,
-                    );
-                }
-            };
-            let (parse_generation, parse_cancel) = t.jobs.start(JobKind::Parse);
-            let use_tabs = t.body_indent_tabs;
-            return Task::perform(
-                async move {
-                    tokio::select! {
-                        biased;
-                        () = parse_cancel.cancelled() => AppMsg::Noop,
-                        built = tokio::task::spawn_blocking(move || {
-                            match serde_json::from_str::<serde_json::Value>(&body) {
-                                Ok(json) => (rustman_core::text::pretty_value(&json, use_tabs), true),
-                                Err(_) => (body, false),
-                            }
-                        }) => match built {
-                            Ok((content_text, is_json)) => AppMsg::ViewerReady {
-                                generation: parse_generation,
-                                tab_id,
-                                content_text,
-                                is_json,
-                            },
-                            Err(_) => AppMsg::Noop,
-                        },
-                    }
-                },
-                Message::App,
-            );
+            }
+            return Task::none();
         }
+        #[cfg(feature = "mcp")]
+        AppMsg::Agent(call) => return crate::app::mcp::prompt(state, call),
+        #[cfg(feature = "mcp")]
+        AppMsg::AgentDecision(id, approved) => {
+            crate::app::mcp::decide(state, id, approved);
+            return Task::none();
+        }
+        AppMsg::HttpResponse { generation, result } => return receive_response(state, generation, *result),
         AppMsg::ViewerReady {
             generation,
             tab_id,
@@ -184,12 +216,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
                 && tab.jobs.is_current(JobKind::Parse, generation) {
-                    tab.set_viewer_content(content_text, is_json);
-                    tab.html_fallback_text = tab
-                        .response
-                        .as_ref()
-                        .and_then(crate::services::format::html_preview_text);
-                    tab.viewer_processing = false;
+                    show_body(tab, content_text, is_json);
                 }
         }
         AppMsg::SpreadsheetPreviewReady {
@@ -466,6 +493,41 @@ mod response_tests {
         let _ = handle(&mut state, AppMsg::HttpResponse { generation, result: Box::new(result) });
         let failure = state.tabs.active_tab().response_view.as_ref().and_then(|v| v.failure.clone()).unwrap();
         assert_eq!(failure.title, "Timed out after 30 s");
+
+        state.tabs.active_tab_mut().timeout_text = "2000".to_owned();
+        let (generation, request) = send(&mut state);
+        assert_eq!(request.timeout_ms, Some(2_000));
+        let result = HttpResult {
+            tab_id: state.tabs.active_tab().id.clone(),
+            env_id: None,
+            request,
+            response: HttpResponse { error: Some("Request timed out: operation timed out".into()), ..Default::default() },
+        };
+        let _ = handle(&mut state, AppMsg::HttpResponse { generation, result: Box::new(result) });
+        let failure = state.tabs.active_tab().response_view.as_ref().and_then(|v| v.failure.clone()).unwrap();
+        assert_eq!(failure.title, "Timed out after 2 s", "the request's own timeout is the one reported");
+    }
+
+    #[test]
+    fn a_small_body_shows_at_once_and_a_big_one_is_laid_out_in_the_background() {
+        let dir = TempDir::new("response-layout");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        for (padding, at_once) in [(0, true), (LAID_OUT_AT_ONCE, false)] {
+            let (generation, request) = send(&mut state);
+            let body = format!("{{\"id\":1,\"pad\":\"{}\"}}", "x".repeat(padding));
+            let result = HttpResult {
+                tab_id: state.tabs.active_tab().id.clone(),
+                env_id: None,
+                request,
+                response: HttpResponse { status: 200, body, ..Default::default() },
+            };
+            let task = handle(&mut state, AppMsg::HttpResponse { generation, result: Box::new(result) });
+            assert_eq!(state.tabs.active_tab().viewer_processing, !at_once);
+            crate::app::settle(&mut state, task);
+            let tab = state.tabs.active_tab();
+            assert!(!tab.viewer_processing && tab.viewer_full_is_json);
+            assert!(tab.viewer_full.starts_with("{\n"));
+        }
     }
 
     #[test]

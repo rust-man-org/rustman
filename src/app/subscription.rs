@@ -3,7 +3,7 @@ use iced::event::{self, Event};
 use iced::{Subscription, keyboard, window};
 
 use crate::{
-    message::{Message, PaletteMsg, RequestMsg, ResponseMsg, WsMsg},
+    message::{CommandMsg, Message, PaletteMsg, RequestMsg, ResponseMsg, WsMsg},
     services::websocket,
 };
 
@@ -39,7 +39,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                     tab_id: t.id.clone(),
                     url: t.ws.url.clone(),
                     tls: state.tls_options,
-                    timeout: state.request_timeout(),
+                    timeout: rustman_core::run::timeout_or(t.timeout_ms(), state.request_timeout()),
                 },
                 ws_stream,
             )
@@ -50,6 +50,11 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // Shift is what lets a click extend a text selection — see
     // `update::shift_click_extends_selection`.
     let mut all = vec![kbd, event::listen_with(modifier_changes)];
+
+    #[cfg(feature = "mcp")]
+    if let Some(session) = &state.chrome.agent {
+        all.push(Subscription::run_with(session.clone(), super::mcp::stream));
+    }
 
     // Autosave only while there is actually something new to save.
     //
@@ -254,7 +259,7 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         // iced's shaping for minutes (see `URL_GUARD_LEN`), so huge commands
         // go through here instead of Ctrl+V. Explicit gesture, never polled.
         keyboard::Key::Character("i") if modifiers.command() => {
-            Some(Message::Request(RequestMsg::ImportFromClipboard))
+            Some(Message::Request(RequestMsg::Command(CommandMsg::FromClipboard)))
         }
         keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => {
             Some(Message::Response(ResponseMsg::SearchOpen))

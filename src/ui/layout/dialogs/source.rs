@@ -24,7 +24,7 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
         .on_input(move |s| send(UrlMsg::UrlChanged(s)))
         .on_submit(send(UrlMsg::Submitted));
     let header = row![
-        name_field(t, "Header", &form.header_name)
+        name_field(t, crate::i18n::tr("Header"), &form.header_name)
             .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
             .on_submit(send(UrlMsg::Submitted))
             .width(HEADER_NAME_WIDTH),
@@ -34,14 +34,14 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
     ]
     .spacing(SPACE_MD);
     let status = match (&form.error, form.fetching) {
-        (_, true) => note("Fetching…", t.on_raised.text_muted),
+        (_, true) => note(crate::i18n::tr("Fetching…"), t.on_raised.text_muted),
         (Some(error), false) => note(error.as_str(), t.on_raised.status.error),
         (None, false) => note(
-            "{{variables}} come from the active environment. Refresh resends a header value only when it uses a {{variable}}.",
+            crate::i18n::tr("{{variables}} come from the active environment. Refresh resends a header value only when it uses a {{variable}}."),
             t.on_raised.text_muted,
         ),
     };
-    column![label(t, "From a URL"), url, Space::new().height(SPACE_MD), header, status].into()
+    column![label(t, crate::i18n::tr("From a URL")), url, Space::new().height(SPACE_MD), header, status].into()
 }
 
 pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Message> {
@@ -55,14 +55,14 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
     let send = |msg| Message::Import(ImportMsg::Refresh(msg));
     let close = send(RefreshMsg::Closed);
     let (body, footer): (Element<'_, Message>, Vec<Element<'_, Message>>) = match &refresh.phase {
-        RefreshPhase::Fetching => (paragraph(t, "Fetching the latest version…"), vec![cancel(t, "Cancel", close.clone())]),
+        RefreshPhase::Fetching => (paragraph(t, crate::i18n::tr("Fetching the latest version…")), vec![cancel(t, crate::i18n::tr("Cancel"), close.clone())]),
         RefreshPhase::UpToDate => (
-            paragraph(t, "Up to date: the source hasn't changed since it was last fetched."),
-            vec![cancel(t, "Close", close.clone())],
+            paragraph(t, crate::i18n::tr("Up to date: the source hasn't changed since it was last fetched.")),
+            vec![cancel(t, crate::i18n::tr("Close"), close.clone())],
         ),
         RefreshPhase::Failed(error) => (
             text(error.as_str()).size(TEXT_MD).line_height(line(LINE_MD)).color(t.on_raised.status.error).into(),
-            vec![cancel(t, "Close", close.clone())],
+            vec![cancel(t, crate::i18n::tr("Close"), close.clone())],
         ),
         RefreshPhase::Ready { summary, .. } => {
             let mut body = column![text(summary.counts()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text)];
@@ -71,11 +71,11 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
             }
             let body = body.push(Space::new().height(SPACE_MD)).push(paragraph(
                 t,
-                "Requests keep their ids, so open tabs stay linked, and unsaved edits in tabs are kept. Auth, secrets and scripts set here stay.",
+                crate::i18n::tr("Requests keep their ids, so open tabs stay linked, and unsaved edits in tabs are kept. Auth, secrets and scripts set here stay."),
             ));
             (
                 body.spacing(SPACE_XS).into(),
-                vec![cancel(t, "Cancel", close.clone()), confirm(t, "Update collection", send(RefreshMsg::Confirmed))],
+                vec![cancel(t, crate::i18n::tr("Cancel"), close.clone()), confirm(t, crate::i18n::tr("Update collection"), send(RefreshMsg::Confirmed))],
             )
         }
     };
@@ -87,7 +87,7 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         .wrapping(iced_core::text::Wrapping::None);
     Dialog {
         width: MEDIUM,
-        title: title(t, format!("Refresh “{name}”")),
+        title: title(t, crate::i18n::fill("Refresh “{name}”", &[("name", &name)])),
         subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
         body,
         footer,

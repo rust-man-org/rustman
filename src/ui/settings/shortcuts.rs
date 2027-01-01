@@ -13,19 +13,19 @@ use super::rule;
 
 /// What each shortcut does, its keys, and whether they take the platform modifier.
 const SHORTCUTS: [(&str, &str, bool); 13] = [
-    ("Send request", "Enter", true),
-    ("New tab", "T", true),
-    ("Close tab", "W", true),
-    ("Save request", "S", true),
-    ("Search or run a command", "K", true),
-    ("Focus the URL", "L", true),
-    ("Find in the response", "F", true),
-    ("Copy as cURL", "E", true),
-    ("Import cURL from the clipboard", "I", true),
-    ("Next tab", "Tab", true),
-    ("Switch to tab 1–9", "Alt 1–9", false),
-    ("Zoom in, out, reset", "= − 0", true),
-    ("Close a dialog or menu", "Esc", false),
+    (crate::i18n::key("Send request"), "Enter", true),
+    (crate::i18n::key("New tab"), "T", true),
+    (crate::i18n::key("Close tab"), "W", true),
+    (crate::i18n::key("Save request"), "S", true),
+    (crate::i18n::key("Search or run a command"), "K", true),
+    (crate::i18n::key("Focus the URL"), "L", true),
+    (crate::i18n::key("Find in the response"), "F", true),
+    (crate::i18n::key("Copy as cURL"), "E", true),
+    (crate::i18n::key("Import cURL from the clipboard"), "I", true),
+    (crate::i18n::key("Next tab"), "Tab", true),
+    (crate::i18n::key("Switch to tab 1–9"), "Alt 1–9", false),
+    (crate::i18n::key("Zoom in, out, reset"), "= − 0", true),
+    (crate::i18n::key("Close a dialog or menu"), "Esc", false),
 ];
 
 /// The key labels, with the platform modifier where it applies.
@@ -45,7 +45,7 @@ pub fn view<'a>(t: &'static Tokens) -> Element<'a, Message> {
         list = list.push(
             container(
                 row![
-                    text(*action).size(TEXT_MD).color(t.text).width(Length::Fill),
+                    text(crate::i18n::tr(action)).size(TEXT_MD).color(t.text).width(Length::Fill),
                     kbd(t, KeyCap::Text(keys), Surface::Raised),
                 ]
                 .align_y(Alignment::Center),

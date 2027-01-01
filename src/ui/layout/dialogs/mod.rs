@@ -5,7 +5,7 @@ use iced::widget::{Space, Text, column, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg, UrlMsg};
+use crate::message::{ClashChoice, CommandMsg, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg, UrlMsg};
 use crate::state::sidebar::Clash;
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on, button_with_icon};
@@ -52,7 +52,7 @@ impl<'a> Dialog<'a> {
             row![
                 self.title,
                 Space::new().width(Length::Fill),
-                tooltip::tooltip(t, close, "Close", Some("Esc".to_owned()))
+                tooltip::tooltip(t, close, crate::i18n::tr("Close"), Some("Esc".to_owned()))
             ]
             .align_y(Alignment::Center)
         ];
@@ -159,8 +159,8 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         option(
             t,
             icons::export(),
-            "Postman collection v2.1",
-            "For Postman and compatible tools",
+            crate::i18n::tr("Postman collection v2.1"),
+            crate::i18n::tr("For Postman and compatible tools"),
             None,
             Message::Import(ImportMsg::ExportCollection(id.clone())),
         ),
@@ -168,15 +168,15 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::braces(),
             "Rustman JSON",
-            "Lossless; imports back into Rustman",
+            crate::i18n::tr("Lossless; imports back into Rustman"),
             None,
             Message::Import(ImportMsg::ExportCollectionJson(id)),
         ),
         Space::new().height(SPACE_XL),
         crate::ui::settings::setting_row(
             t,
-            "Include secrets",
-            "Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept.",
+            crate::i18n::tr("Include secrets"),
+            crate::i18n::tr("Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept."),
             crate::ui::settings::switch(
                 t,
                 state.sidebar.export_include_secrets,
@@ -186,10 +186,10 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     ];
     Dialog {
         width: MEDIUM,
-        title: title(t, format!("Export “{name}”")),
-        subtitle: Some(paragraph(t, "Choose a format.")),
+        title: title(t, crate::i18n::fill("Export “{name}”", &[("name", &name)])),
+        subtitle: Some(paragraph(t, crate::i18n::tr("Choose a format."))),
         body: body.into(),
-        footer: vec![cancel(t, "Cancel", Message::Import(ImportMsg::CloseExportDialog))],
+        footer: vec![cancel(t, crate::i18n::tr("Cancel"), Message::Import(ImportMsg::CloseExportDialog))],
         dismiss: Message::Import(ImportMsg::CloseExportDialog),
     }
     .view(t)
@@ -250,16 +250,38 @@ fn option<'a>(
         .into()
 }
 
+#[cfg(feature = "mcp")]
+pub(super) fn agent_dialog<'a>(state: &'a AppState, call: &'a crate::app::mcp::Call) -> Element<'a, Message> {
+    let t = state.tokens();
+    let decision = |allow| Message::App(crate::message::AppMsg::AgentDecision(call.id, allow));
+    let name = state.collections.iter().find(|c| c.id == call.scope)
+        .map(|c| crate::app::mcp::label(&c.name)).unwrap_or_default();
+    Dialog {
+        width: MEDIUM,
+        title: title(t, crate::i18n::tr("Local agent access")),
+        subtitle: Some(paragraph(t, format!("{} · {name}\nID · {}", crate::i18n::tr("Collection"), call.scope))),
+        body: column![
+            paragraph(t, call.prompt(state)),
+            paragraph(t, crate::i18n::tr("Only allow this if you started the session. Denying or waiting 60 seconds disconnects the agent.")),
+        ].spacing(SPACE_MD).into(),
+        footer: vec![
+            cancel(t, crate::i18n::tr("Deny and disconnect"), decision(false)),
+            confirm(t, crate::i18n::tr("Allow once"), decision(true)),
+        ],
+        dismiss: decision(false),
+    }.view(t)
+}
+
 pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     Dialog {
         width: NARROW,
-        title: title(t, "Discard unsaved changes?"),
+        title: title(t, crate::i18n::tr("Discard unsaved changes?")),
         subtitle: None,
-        body: paragraph(t, "This tab has edits that haven't been saved. Closing it loses them."),
+        body: paragraph(t, crate::i18n::tr("This tab has edits that haven't been saved. Closing it loses them.")),
         footer: vec![
-            cancel(t, "Cancel", Message::Request(RequestMsg::CancelCloseTab)),
-            danger(t, "Discard changes", Message::Request(RequestMsg::ConfirmCloseTab)),
+            cancel(t, crate::i18n::tr("Cancel"), Message::Request(RequestMsg::CancelCloseTab)),
+            danger(t, crate::i18n::tr("Discard changes"), Message::Request(RequestMsg::ConfirmCloseTab)),
         ],
         dismiss: Message::Request(RequestMsg::CancelCloseTab),
     }
@@ -276,10 +298,10 @@ pub(super) fn delete_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: title(t, pending.question()),
         subtitle: None,
-        body: paragraph(t, "This can't be undone."),
+        body: paragraph(t, crate::i18n::tr("This can't be undone.")),
         footer: vec![
-            cancel(t, "Cancel", side(SidebarMsg::DeleteCancelled)),
-            danger(t, "Delete", side(SidebarMsg::DeleteConfirmed)),
+            cancel(t, crate::i18n::tr("Cancel"), side(SidebarMsg::DeleteCancelled)),
+            danger(t, crate::i18n::tr("Delete"), side(SidebarMsg::DeleteConfirmed)),
         ],
         dismiss: side(SidebarMsg::DeleteCancelled),
     }
@@ -293,28 +315,28 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
     };
     let answer = |choice| Message::Import(ImportMsg::ClashResolved(choice));
     let incoming = &pending.collection.collection.name;
-    let copy = button_on(t, Surface::Raised, "Import as a copy", Variant::Secondary, Size::Large).on_press(answer(ClashChoice::Copy));
+    let copy = button_on(t, Surface::Raised, crate::i18n::tr("Import as a copy"), Variant::Secondary, Size::Large).on_press(answer(ClashChoice::Copy));
     let (heading, body, mut footer): (String, String, Vec<Element<'_, Message>>) = match &pending.clash {
         Clash::Replaces { name, requests } => (
-            format!("Replace '{name}'?"),
-            format!(
-                "'{incoming}' is a collection already here, holding {requests} request{}. Replace it, or import a copy with new ids and keep both.",
-                if *requests == 1 { "" } else { "s" }
+            crate::i18n::fill("Replace '{name}'?", &[("name", name)]),
+            crate::i18n::fill(
+                "'{name}' is a collection already here. Requests in it: {n}. Replace it, or import a copy with new ids and keep both.",
+                &[("name", incoming), ("n", requests)],
             ),
             vec![copy.into()],
         ),
         Clash::SharesIds => (
-            format!("Import '{incoming}' as a copy?"),
-            "Some of its folders or requests have the same ids as ones in other collections. A copy gets new ids, so nothing here is overwritten.".to_owned(),
+            crate::i18n::fill("Import '{name}' as a copy?", &[("name", incoming)]),
+            crate::i18n::tr("Some of its folders or requests have the same ids as ones in other collections. A copy gets new ids, so nothing here is overwritten.").to_owned(),
             Vec::new(),
         ),
     };
-    footer.insert(0, cancel(t, "Skip", answer(ClashChoice::Skip)));
+    footer.insert(0, cancel(t, crate::i18n::tr("Skip"), answer(ClashChoice::Skip)));
     footer.push(match &pending.clash {
-        Clash::Replaces { name, .. } => button_on(t, Surface::Raised, format!("Replace '{name}'"), Variant::Primary, Size::Large)
+        Clash::Replaces { name, .. } => button_on(t, Surface::Raised, crate::i18n::fill("Replace '{name}'", &[("name", name)]), Variant::Primary, Size::Large)
             .on_press(answer(ClashChoice::Replace))
             .into(),
-        Clash::SharesIds => confirm(t, "Import as a copy", answer(ClashChoice::Copy)),
+        Clash::SharesIds => confirm(t, crate::i18n::tr("Import as a copy"), answer(ClashChoice::Copy)),
     });
     Dialog {
         width: WIDE,
@@ -332,7 +354,7 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let id = state.git_restore_confirm.clone().unwrap_or_default();
     let short: String = id.chars().take(7).collect();
     let heading = row![
-        title(t, "Restore commit "),
+        title(t, crate::i18n::tr("Restore commit ")),
         text(short).size(TEXT_XL).font(MONO).color(t.accent_text),
         title(t, "?"),
     ]
@@ -343,12 +365,13 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         subtitle: None,
         body: paragraph(
             t,
-            "Your collections go back to this commit. Uncommitted changes, including edits open in tabs, are \
-             overwritten, and collections added since are removed.",
+            crate::i18n::tr(
+                "Your collections go back to this commit. Uncommitted changes, including edits open in tabs, are overwritten, and collections added since are removed.",
+            ),
         ),
         footer: vec![
-            cancel(t, "Cancel", Message::Git(GitMsg::CancelRestore)),
-            danger(t, "Restore", Message::Git(GitMsg::RestoreCommit(id))),
+            cancel(t, crate::i18n::tr("Cancel"), Message::Git(GitMsg::CancelRestore)),
+            danger(t, crate::i18n::tr("Restore"), Message::Git(GitMsg::RestoreCommit(id))),
         ],
         dismiss: Message::Git(GitMsg::CancelRestore),
     }
@@ -364,10 +387,12 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
     let mut body = column![];
     if head.len() < command.len() {
         body = body.push(
-            text(format!(
-                "Showing {} of {}; Copy takes the full command.",
-                rustman_core::text::human_size(head.len()),
-                rustman_core::text::human_size(command.len()),
+            text(crate::i18n::fill(
+                "Showing {shown} of {total}; Copy takes the full command.",
+                &[
+                    ("shown", &rustman_core::text::human_size(head.len())),
+                    ("total", &rustman_core::text::human_size(command.len())),
+                ],
             ))
             .size(TEXT_SM)
             .color(t.on_raised.status.warning),
@@ -379,8 +404,8 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         .height(COMMAND_HEIGHT);
     let keep = crate::ui::settings::setting_row(
         t,
-        "Keep {{variables}}",
-        "Share the template without your environment's values.",
+        crate::i18n::tr("Keep {{variables}}"),
+        crate::i18n::tr("Share the template without your environment's values."),
         crate::ui::settings::switch(
             t,
             state.chrome.curl_keep_variables,
@@ -388,14 +413,14 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         ),
     );
     body = body.push(panel(t, shown)).push(Space::new().height(SPACE_XL)).push(keep);
-    let copy = button_with_icon(t, icons::copy(), "Copy", Variant::Primary, Size::Large)
+    let copy = button_with_icon(t, icons::copy(), crate::i18n::tr("Copy"), Variant::Primary, Size::Large)
         .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
     Dialog {
         width: WIDE,
-        title: title(t, "Copy as cURL"),
+        title: title(t, crate::i18n::tr("Copy as cURL")),
         subtitle: None,
         body: body.into(),
-        footer: vec![cancel(t, "Close", Message::Request(RequestMsg::CloseCurlModal)), copy.into()],
+        footer: vec![cancel(t, crate::i18n::tr("Close"), Message::Request(RequestMsg::CloseCurlModal)), copy.into()],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
     }
     .view(t)
@@ -403,44 +428,44 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
 
 pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let close = Message::Request(RequestMsg::CloseImportDialog);
-    let mut footer = vec![cancel(t, "Cancel", close.clone())];
+    let close = Message::Request(RequestMsg::Command(CommandMsg::CloseDialog));
+    let mut footer = vec![cancel(t, crate::i18n::tr("Cancel"), close.clone())];
     let body: Element<'_, Message> = if state.importing {
-        container(paragraph(t, "Reading the command…")).height(OPTION_ROW).center_y(OPTION_ROW).into()
+        container(paragraph(t, crate::i18n::tr("Reading the command…"))).height(OPTION_ROW).center_y(OPTION_ROW).into()
     } else {
         let form = &state.url_import;
         let fetch = (!form.url.trim().is_empty() && !form.fetching).then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
-        footer.push(confirm(t, "Import URL", fetch));
+        footer.push(confirm(t, crate::i18n::tr("Import URL"), fetch));
         column![
             option(
                 t,
                 icons::clipboard_paste(),
-                "Paste from the clipboard",
-                "A cURL or HTTPie command",
+                crate::i18n::tr("Paste from the clipboard"),
+                crate::i18n::tr("A cURL or HTTPie command"),
                 Some(&IMPORT_KEY),
-                Message::Request(RequestMsg::ImportFromClipboard),
+                Message::Request(RequestMsg::Command(CommandMsg::FromClipboard)),
             ),
             option(
                 t,
                 icons::curl(),
-                "Choose a command file…",
-                "A file holding one cURL or HTTPie command",
+                crate::i18n::tr("Choose a command file…"),
+                crate::i18n::tr("A file holding one cURL or HTTPie command"),
                 None,
-                Message::Request(RequestMsg::ImportFromFile),
+                Message::Request(RequestMsg::Command(CommandMsg::FromFile)),
             ),
             option(
                 t,
                 icons::file_input(),
-                "Import a collection…",
-                "Postman, Bruno, OpenAPI, HTTPie or a Rustman export",
+                crate::i18n::tr("Import a collection…"),
+                crate::i18n::tr("Postman, Bruno, OpenAPI, HTTPie or a Rustman export"),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),
             option(
                 t,
                 icons::folder(),
-                "Import Bruno folder…",
-                "A Bruno project directory (.bru or OpenCollection YAML)",
+                crate::i18n::tr("Import Bruno folder…"),
+                crate::i18n::tr("A Bruno project directory (.bru or OpenCollection YAML)"),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFolder),
             ),
@@ -451,8 +476,8 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     };
     Dialog {
         width: MEDIUM,
-        title: title(t, "Import"),
-        subtitle: Some(paragraph(t, "Bring in a request from the command line, or a whole collection from a file, folder or URL.")),
+        title: title(t, crate::i18n::tr("Import")),
+        subtitle: Some(paragraph(t, crate::i18n::tr("Bring in a request from the command line, or a whole collection from a file, folder or URL."))),
         body,
         footer,
         dismiss: close,

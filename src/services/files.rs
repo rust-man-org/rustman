@@ -1,4 +1,4 @@
-//! Reading a file the user picked, or one a pasted command names, without
+//! Atomic saves and reading a file the user picked, or one a pasted command names, without
 //! trusting its reported size: `/dev/zero` and FIFOs never end, and files
 //! under `/proc` claim to be empty.
 
@@ -6,6 +6,30 @@ use std::path::Path;
 
 use rustman_core::text::human_size;
 use tokio::io::AsyncReadExt as _;
+
+/// Stage each save in a private file beside the destination. Concurrent
+/// writers get independent files and a failed save leaves the original intact.
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// A new HTML file holding `html` for the browser to open. Responses can
+/// hold secrets, so only its owner can read it.
+pub fn write_preview(html: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write as _;
+
+    let mut file = tempfile::Builder::new().prefix("rustman-preview-").suffix(".html").tempfile()?;
+    file.write_all(html)?;
+    let (_, path) = file.keep().map_err(|err| err.error)?;
+    Ok(path)
+}
 
 #[derive(Debug)]
 pub enum ReadError {
@@ -57,6 +81,21 @@ mod tests {
 
     fn read(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(read_capped(path, limit))
+    }
+
+    #[test]
+    fn a_preview_is_readable_by_its_owner_only_and_never_reuses_a_file() {
+        let (a, b) = (write_preview(b"<p>token</p>").unwrap(), write_preview(b"b").unwrap());
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"<p>token</p>");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o077, 0);
+        }
+        for path in [a, b] {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod command_palette;
 pub mod components;
+pub mod fonts;
 pub mod format;
 pub mod icons;
 pub mod layout;

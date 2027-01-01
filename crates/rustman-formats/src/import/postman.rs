@@ -13,6 +13,7 @@ use rustman_core::domain::{
     },
 };
 use rustman_core::text::is_json_document;
+use rustman_core::url::{decode_query_component, encode_query_component};
 
 use super::{ExportOptions, ImportOutcome};
 
@@ -580,7 +581,16 @@ fn url_and_params(url: Option<&PostmanUrl>) -> (String, Vec<KeyValue>) {
         .query
         .iter()
         .flatten()
-        .map(|p| key_value(&p.key, p.value.as_deref().unwrap_or_default(), p.disabled))
+        // Postman writes each key and value as it appears in `raw`, still
+        // percent-encoded. The params table holds decoded values, and
+        // `encode_query_component` escapes `%` again on send.
+        .map(|p| {
+            key_value(
+                &decode_query_component(&p.key),
+                &decode_query_component(p.value.as_deref().unwrap_or_default()),
+                p.disabled,
+            )
+        })
         .collect();
     let url = match raw.find('?') {
         Some(i) if !params.is_empty() => raw[..i].to_owned(),
@@ -940,12 +950,20 @@ fn export_request(req: &SavedRequest) -> Value {
 }
 
 /// `url.raw` holds only the enabled params, so the `query` list is where a
-/// disabled one survives the trip.
+/// disabled one survives the trip. Keys and values are written as they
+/// appear in `raw`, the way Postman writes them, since the import decodes
+/// them.
 fn export_url(req: &SavedRequest) -> Value {
     let (raw, params) = reconcile_url_params(&req.url, &req.params);
     let query: Vec<Value> = params
         .iter()
-        .map(|p| json!({ "key": p.key, "value": p.value, "disabled": !p.enabled }))
+        .map(|p| {
+            json!({
+                "key": encode_query_component(&p.key),
+                "value": encode_query_component(&p.value),
+                "disabled": !p.enabled,
+            })
+        })
         .collect();
     if query.is_empty() {
         json!({ "raw": raw })
@@ -1285,6 +1303,30 @@ mod import_export_tests {
         assert_eq!(
             ic.requests[0].url,
             "http://localhost:3000/users/7/posts/{{post}}/:other"
+        );
+    }
+
+    #[test]
+    fn query_values_are_decoded_once() {
+        let ic = import_one(
+            r#"{"info": {"name": "Demo"}, "item": [{"name": "Search", "request": {"method": "GET",
+                "url": {"raw": "https://example.com/search?q=a%20b&email=me%40example.com",
+                        "query": [{"key": "q", "value": "a%20b"},
+                                  {"key": "email", "value": "me%40example.com"}]}}}]}"#,
+        );
+        let r = &ic.requests[0];
+        assert_eq!(r.url, "https://example.com/search");
+        assert_eq!(
+            r.params
+                .iter()
+                .map(|p| (p.key.as_str(), p.value.as_str()))
+                .collect::<Vec<_>>(),
+            [("q", "a b"), ("email", "me@example.com")]
+        );
+        let sent = r.resolve(None).full_url();
+        assert_eq!(
+            sent,
+            "https://example.com/search?q=a%20b&email=me@example.com"
         );
     }
 

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use iced::font::Weight;
 use iced::{Color, Font};
 
+pub(crate) static MONO_BYTES: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 pub const MONO: Font = Font::with_name("JetBrains Mono");
 
 pub const UI_FONT: Font = Font::with_name("Noto Sans");

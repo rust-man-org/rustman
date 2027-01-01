@@ -180,7 +180,7 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
     let collection = Collection {
         id: uuid::Uuid::new_v4().to_string(),
         name: name.to_owned(),
-        created_at: chrono::Utc::now().timestamp_millis(),
+        created_at: rustman_core::time::now_millis(),
         source: None,
     };
     state.write(vec![Change::PutCollection(collection.clone())]);

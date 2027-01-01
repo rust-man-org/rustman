@@ -34,6 +34,20 @@ impl Default for SendOptions {
     }
 }
 
+/// Timeouts under this are taken as a mistake.
+pub const MIN_TIMEOUT: Duration = Duration::from_secs(1);
+/// Longer ones are cut to this, so a deadline can always be computed.
+const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A request's own timeout, or `default` when it has none or one under
+/// [`MIN_TIMEOUT`].
+pub fn timeout_or(own_ms: Option<u64>, default: Duration) -> Duration {
+    own_ms
+        .map(Duration::from_millis)
+        .filter(|own| *own >= MIN_TIMEOUT)
+        .map_or(default, |own| own.min(MAX_TIMEOUT))
+}
+
 /// A response as it was received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
@@ -145,15 +159,19 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
     }
 
     pub async fn execute(&self, request: ResolvedRequest<'_>) -> Execution {
+        self.execute_with(request, &self.options).await
+    }
+
+    async fn execute_with(&self, request: ResolvedRequest<'_>, options: &SendOptions) -> Execution {
         let start = self.clock.now();
-        let outcome = self.transport.send(request, &self.options).await;
+        let outcome = self.transport.send(request, options).await;
         Execution {
             duration: self.clock.now().saturating_sub(start),
             outcome,
         }
     }
 
-    /// Runs `request` the whole way: the pre-request scripts (`global`'s,
+    /// Runs `request` the whole way, under its own timeout if it has one: the pre-request scripts (`global`'s,
     /// then the request's), the send with what they changed and the
     /// environment as they left it, then the test scripts against the
     /// response, a failed one included.
@@ -164,8 +182,18 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         mut request: Request,
         mut env: Option<&mut AppEnvironment>,
     ) -> Run {
-        let pre_request = prepare(host, &global.pre_request, &mut request, env.as_deref_mut());
-        let sent = request.resolve(env.as_deref());
+        let mut pre_request = prepare(host, &global.pre_request, &mut request, env.as_deref_mut());
+        let target = if pre_request.error.is_none() {
+            request
+                .try_target(env.as_deref())
+                .map_err(|e| pre_request.error = Some(e))
+                .ok()
+        } else {
+            None
+        };
+        let target = target
+            .unwrap_or_else(|| request.target(env.as_deref(), crate::template::Builtins::Keep));
+        let sent = request.resolve_at(env.as_deref(), target);
         let url = sent.full_url();
         if pre_request.error.is_some() {
             return Run {
@@ -176,7 +204,11 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
                 tests: ScriptsOutcome::default(),
             };
         }
-        let response = HttpResponse::from(self.execute(sent).await);
+        let options = SendOptions {
+            timeout: timeout_or(request.timeout_ms, self.options.timeout),
+            ..self.options
+        };
+        let response = HttpResponse::from(self.execute_with(sent, &options).await);
         let tests = run_tests(host, &global.test, &request, &response, env);
         Run {
             request,
@@ -230,7 +262,7 @@ impl From<Execution> for HttpResponse {
             Ok(text) => out.body = text,
             Err(bytes) => {
                 out.is_binary = true;
-                out.binary_data = (!response.truncated).then_some(bytes);
+                out.binary_data = (!response.truncated).then(|| bytes.into());
             }
         }
         out
@@ -298,14 +330,16 @@ mod tests {
     struct Fake {
         reply: Result<Response, TransportError>,
         sent: RefCell<Vec<String>>,
+        timeouts: RefCell<Vec<Duration>>,
     }
 
     impl HttpTransport for Fake {
         fn send(
             &self,
             request: ResolvedRequest<'_>,
-            _: &SendOptions,
+            options: &SendOptions,
         ) -> impl Future<Output = Result<Response, TransportError>> + Send {
+            self.timeouts.borrow_mut().push(options.timeout);
             self.sent.borrow_mut().push(request.full_url());
             ready(self.reply.clone())
         }
@@ -359,6 +393,7 @@ mod tests {
             Fake {
                 reply: Ok(response(b"hi", false)),
                 sent: RefCell::default(),
+                timeouts: RefCell::default(),
             },
             Ticking {
                 at: Cell::new(Duration::from_secs(5)),
@@ -374,6 +409,33 @@ mod tests {
         assert_eq!(execution.duration, Duration::from_millis(250));
         assert_eq!(execution.outcome, Ok(response(b"hi", false)));
         assert_eq!(*runner.transport.sent.borrow(), ["https://x.io/a"]);
+    }
+
+    #[test]
+    fn a_request_s_own_timeout_replaces_the_runner_s_unless_it_is_a_mistake() {
+        let runner = scripted_runner();
+        let host = FakeHost {
+            effects: Vec::new(),
+            inputs: RefCell::default(),
+        };
+        let default = SendOptions::default().timeout;
+        for (own, used) in [
+            (None, default),
+            (Some(999), default),
+            (Some(1_000), Duration::from_secs(1)),
+            (Some(120_000), Duration::from_secs(120)),
+            (Some(u64::MAX), MAX_TIMEOUT),
+        ] {
+            let mut request = SavedRequest::new_in("c".into(), "r".into());
+            request.url = "x.io".into();
+            request.timeout_ms = own;
+            let _ = block_on(runner.run(&host, &Scripts::default(), request.into(), None));
+            assert_eq!(
+                runner.transport.timeouts.borrow().last(),
+                Some(&used),
+                "{own:?}"
+            );
+        }
     }
 
     #[test]
@@ -400,6 +462,11 @@ mod tests {
         let out = converted(&[0xff, 0x00, 0x01], false);
         assert!(out.is_binary);
         assert_eq!(out.binary_data.as_deref(), Some(&[0xff, 0x00, 0x01][..]));
+        let preview = out.clone();
+        assert_eq!(
+            out.binary_data.as_ref().unwrap().as_ptr(),
+            preview.binary_data.as_ref().unwrap().as_ptr()
+        );
 
         let cut = converted(&[0xff; 8], true);
         assert!(cut.is_binary && cut.body_stored);
@@ -421,6 +488,7 @@ mod tests {
             Fake {
                 reply: Ok(response(b"hi", false)),
                 sent: RefCell::default(),
+                timeouts: RefCell::default(),
             },
             Ticking {
                 at: Cell::new(Duration::ZERO),
@@ -490,6 +558,32 @@ mod tests {
 
         assert_eq!(env.variables["token"], "after");
         assert_eq!(*runner.transport.sent.borrow(), [run.url.as_str()]);
+    }
+
+    #[test]
+    fn generators_see_script_changes_and_invalid_definitions_stop_dispatch() {
+        let runner = scripted_runner();
+        let host = FakeHost {
+            effects: vec![("setup", vec![set_env("token", "after")])],
+            ..FakeHost::default()
+        };
+        let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
+        request.url = "x.io/{{sample}}".into();
+        request.scripts.pre_request = "setup".into();
+        let mut env = env();
+        env.variables
+            .insert("@gen:sample".into(), "{{token}}-{{$randomInt(3,3)}}".into());
+        let run = block_on(runner.run(&host, &Scripts::default(), request.clone(), Some(&mut env)));
+        assert_eq!(run.url, "https://x.io/after-3");
+        env.variables
+            .insert("@gen:sample".into(), "{{sample}}".into());
+        let run = block_on(runner.run(&host, &Scripts::default(), request.clone(), Some(&mut env)));
+        assert!(run.pre_request.error.unwrap().contains("cycle"));
+        env.variables
+            .insert("@gen:sample".into(), "{{$randomString(256)}}".repeat(65));
+        let run = block_on(runner.run(&host, &Scripts::default(), request, Some(&mut env)));
+        assert!(run.pre_request.error.unwrap().contains("16 KiB"));
+        assert_eq!(runner.transport.sent.borrow().len(), 1);
     }
 
     #[test]

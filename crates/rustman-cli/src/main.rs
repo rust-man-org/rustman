@@ -108,10 +108,12 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     })?;
     let runner = Runner::new(
         ReqwestTransport::new(client),
-        SendOptions {
-            timeout: options.timeout,
-            ..SendOptions::default()
-        },
+        options
+            .timeout
+            .map_or_else(SendOptions::default, |timeout| SendOptions {
+                timeout,
+                ..SendOptions::default()
+            }),
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -126,7 +128,10 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     let mut out = io::stdout().lock();
     let mut outcomes = Vec::with_capacity(requests.len());
     for saved in requests {
-        let request = Request::from(saved.clone());
+        let mut request = Request::from(saved.clone());
+        if options.timeout.is_some() {
+            request.timeout_ms = None;
+        }
         let run = runtime.block_on(runner.run(&host, &loaded.global, request, Some(&mut env)));
         let outcome = Outcome::new(&saved.name, run);
         if !options.json {

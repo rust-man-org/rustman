@@ -96,7 +96,10 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
 
     fn view(self) -> Element<'a, M> {
         let t = self.tokens;
-        let mut items = row![]
+        let tabs = row(self.tabs.into_iter().map(|tab| tab_view(t, tab))).spacing(SPACE_XL);
+        // In a narrow pane the tabs give way, so the actions stay in reach.
+        let items = row![container(tabs).width(Length::Fill).clip(true)]
+            .push(self.trailing)
             .spacing(SPACE_XL)
             .align_y(Alignment::Center)
             .height(TAB_BAR_HEIGHT)
@@ -105,13 +108,6 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                 right: SPACE_MD,
                 ..Padding::ZERO
             });
-        for tab in self.tabs {
-            items = items.push(tab_view(t, tab));
-        }
-        items = items.push(Space::new().width(Length::Fill));
-        if let Some(trailing) = self.trailing {
-            items = items.push(trailing);
-        }
         let bottom = |content: Element<'a, M>| {
             container(content)
                 .height(TAB_BAR_HEIGHT)

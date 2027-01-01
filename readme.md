@@ -8,17 +8,15 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 
 ---
 
-## What's new in 0.4.1
+## What's new in 0.4.2
 
-0.4.1 adds collection import from a URL and Bruno, Linux AppImage builds, a Windows setup installer, a reworked undo and fixes for the last data-loss bugs.
-
-- **Import from a URL, and refresh it.** Import an OpenAPI, Postman, single-file Bruno or Rustman collection from a URL, with a header and `{{variables}}` from the active environment. **Refresh** re-fetches it and shows what would change before updating in place ([#67](https://github.com/rust-man-org/rustman/issues/67)).
-- **Bruno import.** Import a classic `.bru` project folder, an OpenCollection YAML project, a single-file Bruno JSON export or a standalone `.bru` request. Folders, auth, headers, environments and bodies come across ([#78](https://github.com/rust-man-org/rustman/pull/78)).
-- **Better OpenAPI and Swagger import.** Bodies, params, tag folders, servers as environments and security schemes mapped to auth, for OpenAPI 3 and Swagger 2 ([#75](https://github.com/rust-man-org/rustman/issues/75)).
-- **Linux AppImage.** Release downloads include `Rustman-linux-x86_64.AppImage` and `Rustman-linux-aarch64.AppImage`, with the icon and desktop entry inside, plus `.zsync` files and embedded update info for AppImage managers and AppImageUpdate. The in-app updater replaces the AppImage file in place ([#77](https://github.com/rust-man-org/rustman/issues/77), [#79](https://github.com/rust-man-org/rustman/issues/79)).
-- **Windows setup installer.** Release downloads include `Rustman-*-setup-x86_64.exe` and `Rustman-*-setup-aarch64.exe`, with Start Menu and uninstall entries, next to the zip.
-- **Reworked undo, log file, script console and data-loss fixes.** See the release notes for the full list.
-- **`rustman-cli run`** ships with every release and runs Bruno project directories too ([#19](https://github.com/rust-man-org/rustman/issues/19)).
+- **Local agent access over MCP.** [#87](https://github.com/rust-man-org/rustman/issues/87) asked for a way for agents to edit API requests without risking the whole workspace. Rustman now ships an MCP endpoint in the default build: pair one writable collection in Settings → General → Agent access, run `rustman mcp` from your client, and approve each draft before it opens. Nothing listens until you start pairing.
+- **Seven languages.** Settings → Appearance → Language switches the interface to German, Spanish, French, Brazilian Portuguese, Japanese, Simplified Chinese or English right away. Status messages and underlying errors are still in English ([#86](https://github.com/rust-man-org/rustman/issues/86)).
+- **A timeout per request.** Each request has a Settings tab with its own timeout. Leave it empty to use the one in Settings → General. `rustman-cli` follows it too, unless you pass `--timeout`.
+- **Generated test data.** The **Generator** button in an environment adds a value that is made fresh for each send and shared by every field that uses it, such as `qa+{{$guid}}@example.com` ([#84](https://github.com/rust-man-org/rustman/issues/84)).
+- **`.deb` packages** for amd64 and arm64 ([#80](https://github.com/rust-man-org/rustman/issues/80)).
+- **Import and export fixes.** Postman queries are no longer encoded twice ([#90](https://github.com/rust-man-org/rustman/issues/90)), and a cURL export that keeps variables leaves a leading `{{baseUrl}}` alone ([#89](https://github.com/rust-man-org/rustman/issues/89)).
+- **Private browser previews.** A response opened in the browser is written to a file only you can read.
 
 ## Free, and staying that way
 
@@ -65,10 +63,14 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **HTTP through reqwest.** No browser CORS limits. gzip, deflate, brotli and zstd responses are decoded, and the response keeps its real `Content-Encoding`, `Content-Length` and size on the wire. The response header shows how many redirects were followed.
 - **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. The viewer pages through the body, and search covers all of it.
 - **Network & TLS.** Send HTTP/1.1 only, ignore certificate errors (the status bar shows a **TLS checks off** chip while that is on), or force TLS 1.2 or 1.3.
-- **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
+- **Timeout.** Settings → General → Request timeout applies to every request without its own, which goes in the request's **Settings** tab. The default is 30 s.
 - **Auth.** Bearer, Basic, API key (header or query), Cookie, and JWT (HS256).
 - **Bodies.** JSON, Text, GraphQL (query and variables), and forms. A form goes out URL-encoded, or as multipart once a field holds a file; the file gets a Content-Type guessed from its extension. A text body is sent as `text/plain` unless you set a `Content-Type`.
 - **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
+- **Built-in variables.** `{{$guid}}` (or `{{$randomUUID}}`), `{{$timestamp}}` (Unix seconds), `{{$isoTimestamp}}`, `{{$randomInt}}` (0 to 1000) and `{{$randomBoolean}}` work wherever `{{variables}}` do and get a new value each time the request is sent. A variable of the same name in the environment wins. cURL export fills them in, or keeps them as written with **Keep {{variables}}**.
+- **Named generators.** Choose **Generator** in an environment. For example, set `@gen:testEmail` to `qa+{{$guid}}@example.com`. Use `{{testEmail}}` in multiple fields to share one value per send. The next send evaluates it again after pre-request scripts. Only the definition is stored in the environment. Other examples include `{{$randomInt(1,10)}}`, `{{$randomString(12)}}` and `{{$randomChoice(red,blue)}}`.
+- **Interface language.** Settings → Appearance offers English, German, Spanish, French, Brazilian Portuguese, Japanese and Simplified Chinese, or your system's language. Status messages and underlying errors stay in English. Japanese and Chinese need a system font with those glyphs.
+- **[Local agent access](docs/MCP.md) over MCP.** Pair one collection in Settings → General → Agent access and approve each draft. MCP ships in the default build; nothing listens until you start pairing, and `rustman mcp` is the command your client launches.
 - **WebSocket.** Type a `ws://` or `wss://` URL and the panel switches to WebSocket mode. Connections use the same TLS settings, proxy and timeout as requests. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
 - **Scripting.** Pre-request and test scripts in a small language written in Rust. See [Scripting](#scripting).
@@ -156,17 +158,16 @@ target/release/rustman-cli run api.postman_collection.json --var base_url=https:
 - `--env <NAME>` fills in `{{variables}}` from a saved environment, and `--var KEY=VALUE` sets one on top; repeat it as needed.
 - `--request <NAME>` sends only the requests with that name or id.
 - Pre-request and test scripts run, plus the app's global scripts for a saved collection. What one request's scripts set, the next one reads. `--no-scripts` turns them off.
-- `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `rustman-cli --help` lists everything.
+- `--json` prints the results as JSON. `--timeout <MS>` (over each request's own, else 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `rustman-cli --help` lists everything.
 - A request fails when no response came back, its status is 400 or more, or a test failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
 ## What works and what does not
 
 A few things are still missing.
 
-- **Environment variables use the active environment only.** There are no collection, global or dynamic (`{{$guid}}`) variables, and substitution is a single pass. A name the environment doesn't define, or any `{{var}}` with no environment active, goes out as written.
+- **Environment variables use the active environment only.** Ordinary variables are literal and override generators. Unknown placeholders stay as written. Generator definitions can reference other generators. Rustman rejects cycles at send time.
 - **Git commits are manual.** Nothing commits on save. Merge conflicts aren't resolved in the app: resolve them with git, and Rustman reads the result back.
 - **Query params are not treated as secrets.** Git commits and exports blank auth fields, cookies and credential headers, but a key typed into a query param stays in the file.
-- **No per-request timeout.** The one timeout in Settings → General applies to every request.
 - **The CLI doesn't save what scripts change.** `set_env` in a `rustman-cli` run lasts for that run only.
 
 ## Download
@@ -196,11 +197,17 @@ Rustman is available from the [pkg.haus](https://pkg.haus) APT archive for Debia
 sudo apt install rustman
 ```
 
+Each release also has a `.deb` for amd64 and arm64 (`rustman_<version>_amd64.deb`), built without the in-app updater so apt handles upgrades:
+
+```sh
+sudo apt install ./rustman_<version>_amd64.deb
+```
+
 ## Build from source
 
 You need:
 
-- [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer. Rustman uses edition 2024 and let chains, and some dependencies need 1.88. The latest stable Rust works.
+- [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer. With rustup, the version in `rust-toolchain.toml` (1.101) is used.
 - A C compiler and CMake. git2 builds vendored libgit2 and OpenSSL, and rusqlite bundles SQLite, all from source.
 - On Linux, the system libraries listed below.
 

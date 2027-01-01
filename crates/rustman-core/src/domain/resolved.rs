@@ -8,7 +8,7 @@ use super::model::{Auth, Body, Request};
 use super::request::{
     ApiKeyLocation, FormField, FormFieldType, HttpMethod, KeyValue, graphql_body,
 };
-use crate::template::{resolve_url, substitute};
+use crate::template::{Builtins, Expansion, with_scheme};
 use crate::url::{encode_query_component, split_fragment};
 
 /// What a request sends, variables expanded. File content is borrowed from
@@ -60,13 +60,101 @@ pub enum FieldValue<'a> {
     },
 }
 
+/// A request URL and its enabled parameters, expanded once per send.
+/// Authentication is added separately so the UI never displays an API key
+/// from the auth panel.
+pub struct RequestTarget {
+    url: String,
+    query: Vec<(String, String)>,
+    expansion: Expansion,
+}
+
+impl RequestTarget {
+    fn new(
+        raw: &str,
+        params: &[KeyValue],
+        env: Option<&AppEnvironment>,
+        builtins: Builtins,
+    ) -> Self {
+        Self::expanded(raw, params, env, builtins, Expansion::new(env, builtins))
+    }
+
+    fn expanded(
+        raw: &str,
+        params: &[KeyValue],
+        env: Option<&AppEnvironment>,
+        builtins: Builtins,
+        expansion: Expansion,
+    ) -> Self {
+        let sub = |text: &str| expansion.substitute(text, env);
+        let query: Vec<_> = params
+            .iter()
+            .filter(|p| p.enabled && !p.is_blank())
+            .map(|p| (sub(&p.key), sub(&p.value)))
+            .collect();
+        // The URL bar mirrors the params. Expand each value only once.
+        let mut raw = std::borrow::Cow::Borrowed(raw);
+        if !query.is_empty() && raw.contains('?') {
+            strip_query(raw.to_mut());
+        }
+        let mut url = match builtins {
+            Builtins::Generate => with_scheme(&sub(&raw)),
+            Builtins::Keep => sub(raw.trim()),
+        };
+        if !query.is_empty() {
+            // An environment variable can itself supply a query.
+            strip_query(&mut url);
+        }
+        Self {
+            url,
+            query,
+            expansion,
+        }
+    }
+
+    pub fn display_url(&self) -> String {
+        with_query(&self.url, &self.query, None)
+    }
+}
+
+fn strip_query(url: &mut String) {
+    let (before, _) = split_fragment(url);
+    if let Some(start) = before.find('?') {
+        url.replace_range(start..before.len(), "");
+    }
+}
+
 impl Request {
     /// The request as sent with `env`'s variables.
     pub fn resolve(&self, env: Option<&AppEnvironment>) -> ResolvedRequest<'_> {
+        self.resolve_at(env, self.target(env, Builtins::Generate))
+    }
+
+    /// Fallible send path. Never dispatch a request with invalid generators.
+    pub fn try_target(&self, env: Option<&AppEnvironment>) -> Result<RequestTarget, String> {
+        let expansion = Expansion::try_new(env, Builtins::Generate)?;
+        Ok(RequestTarget::expanded(
+            &self.url,
+            &self.params,
+            env,
+            Builtins::Generate,
+            expansion,
+        ))
+    }
+
+    pub fn target(&self, env: Option<&AppEnvironment>, builtins: Builtins) -> RequestTarget {
+        RequestTarget::new(&self.url, &self.params, env, builtins)
+    }
+
+    /// Use the same generated values for the UI and the transport.
+    pub fn resolve_at(
+        &self,
+        env: Option<&AppEnvironment>,
+        target: RequestTarget,
+    ) -> ResolvedRequest<'_> {
         Sendable {
             method: &self.method,
-            url: &self.url,
-            params: &self.params,
+            target,
             headers: &self.headers,
             auth: self.auth.effective(),
             body: self.body.effective(),
@@ -80,8 +168,7 @@ impl SavedRequest {
     pub fn resolve(&self, env: Option<&AppEnvironment>) -> ResolvedRequest<'_> {
         Sendable {
             method: &self.method,
-            url: &self.url,
-            params: &self.params,
+            target: RequestTarget::new(&self.url, &self.params, env, Builtins::Generate),
             headers: &self.headers,
             auth: self.effective_auth(),
             body: self.effective_body(),
@@ -93,8 +180,7 @@ impl SavedRequest {
 /// What resolving needs from a request, borrowed from either model.
 struct Sendable<'a> {
     method: &'a HttpMethod,
-    url: &'a str,
-    params: &'a [KeyValue],
+    target: RequestTarget,
     headers: &'a [KeyValue],
     auth: Auth<&'a str>,
     body: Body<'a>,
@@ -102,24 +188,16 @@ struct Sendable<'a> {
 
 impl<'a> Sendable<'a> {
     fn resolve(self, env: Option<&AppEnvironment>) -> ResolvedRequest<'a> {
-        let sub = |text: &str| substitute(text, env);
-        let query: Vec<(String, String)> = self
-            .params
-            .iter()
-            .filter(|p| p.enabled && !p.is_blank())
-            .map(|p| (sub(&p.key), sub(&p.value)))
-            .collect();
+        let RequestTarget {
+            mut url,
+            query,
+            expansion,
+        } = self.target;
+        let sub = |text: &str| expansion.substitute(text, env);
         let auth = self.auth.map(sub);
-        let carries_query = !query.is_empty()
-            || matches!(&auth, Auth::ApiKey { name, location: ApiKeyLocation::Query, .. } if !name.is_empty());
-        let mut url = resolve_url(self.url, env);
-        // The query is sent from the params; a URL that still carries one
-        // would send every value twice, which servers read as an array.
-        if carries_query {
-            let (before, fragment) = split_fragment(&url);
-            if let Some(start) = before.find('?') {
-                url = format!("{}{fragment}", &before[..start]);
-            }
+        if matches!(&auth, Auth::ApiKey { name, location: ApiKeyLocation::Query, .. } if !name.is_empty())
+        {
+            strip_query(&mut url);
         }
 
         let mut headers: Headers = self
@@ -145,13 +223,12 @@ impl<'a> Sendable<'a> {
             query,
             headers,
             auth,
-            body: resolve_body(self.body, env),
+            body: resolve_body(self.body, &sub),
         }
     }
 }
 
-fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBody<'a> {
-    let sub = |text: &str| substitute(text, env);
+fn resolve_body<'a>(body: Body<'a>, sub: &impl Fn(&str) -> String) -> ResolvedBody<'a> {
     match body {
         Body::None => ResolvedBody::None,
         Body::Json(text) => ResolvedBody::Json(sub(text)),
@@ -164,17 +241,17 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
             fields
                 .iter()
                 .filter(|f| f.enabled)
-                .map(|f| resolve_field(f, env))
+                .map(|f| resolve_field(f, sub))
                 .collect(),
         ),
     }
 }
 
-fn resolve_field<'a>(field: &'a FormField, env: Option<&AppEnvironment>) -> ResolvedField<'a> {
+fn resolve_field<'a>(field: &'a FormField, sub: &impl Fn(&str) -> String) -> ResolvedField<'a> {
     ResolvedField {
-        name: substitute(&field.key, env),
+        name: sub(&field.key),
         value: match field.field_type {
-            FormFieldType::Text => FieldValue::Text(substitute(&field.value, env)),
+            FormFieldType::Text => FieldValue::Text(sub(&field.value)),
             FormFieldType::File => FieldValue::File {
                 file_name: field.file_name.as_deref(),
                 data: field.file_data.as_deref(),
@@ -221,25 +298,33 @@ impl ResolvedRequest<'_> {
             } if !name.is_empty() => Some((name, value)),
             _ => None,
         };
-        let (base, fragment) = split_fragment(&self.url);
-        let mut url = base.to_owned();
-        let mut has_query = base.contains('?');
-        for (key, value) in self.query.iter().map(|(k, v)| (k, v)).chain(api_key) {
-            if !has_query {
-                url.push('?');
-                has_query = true;
-            } else if !url.ends_with(['?', '&']) {
-                url.push('&');
-            }
-            url.push_str(&encode_query_component(key));
-            if !value.is_empty() {
-                url.push('=');
-                url.push_str(&encode_query_component(value));
-            }
-        }
-        url.push_str(fragment);
-        url
+        with_query(&self.url, &self.query, api_key)
     }
+}
+
+fn with_query(
+    url: &str,
+    query: &[(String, String)],
+    api_key: Option<(&String, &String)>,
+) -> String {
+    let (base, fragment) = split_fragment(url);
+    let mut url = base.to_owned();
+    let mut has_query = base.contains('?');
+    for (key, value) in query.iter().map(|(k, v)| (k, v)).chain(api_key) {
+        if !has_query {
+            url.push('?');
+            has_query = true;
+        } else if !url.ends_with(['?', '&']) {
+            url.push('&');
+        }
+        url.push_str(&encode_query_component(key));
+        if !value.is_empty() {
+            url.push('=');
+            url.push_str(&encode_query_component(value));
+        }
+    }
+    url.push_str(fragment);
+    url
 }
 
 #[cfg(test)]
@@ -273,6 +358,48 @@ mod tests {
 
     fn request() -> Request {
         SavedRequest::new_in("c".into(), "r".into()).into()
+    }
+
+    #[test]
+    fn named_values_are_scoped_to_one_send() {
+        let mut req = request();
+        req.url = "example.com/{{id}}".into();
+        req.params = vec![row("id", "{{id}}", true)];
+        req.headers = vec![row("X-ID", "{{id}}", true)];
+        req.auth.active = AuthKind::Bearer;
+        req.auth.bearer.token = "{{id}}".into();
+        req.body.kind = BodyKind::Text;
+        req.body.text = "{{email}}".into();
+        let vars = env(&[
+            ("@gen:id", "{{$guid}}"),
+            ("@gen:email", "qa+{{id}}@{{domain}}"),
+            ("domain", "example.org"),
+        ]);
+        let first = req.resolve(Some(&vars));
+        let id = &first.query[0].1;
+        assert_eq!(id.len(), 36);
+        assert!(first.url.ends_with(id));
+        assert_eq!(first.headers.iter().next(), Some(("X-ID", id.as_str())));
+        assert_eq!(first.auth, Auth::Bearer { token: id.clone() });
+        assert_eq!(
+            first.body,
+            ResolvedBody::Text(format!("qa+{id}@example.org"))
+        );
+        assert_ne!(first.url, req.resolve(Some(&vars)).url);
+        assert_eq!(vars.variables["@gen:id"], "{{$guid}}");
+        assert!(
+            req.target(Some(&vars), Builtins::Keep)
+                .display_url()
+                .contains("{{id}}")
+        );
+    }
+
+    #[test]
+    fn generators_reject_cycles_and_respect_literal_overrides() {
+        let mut vars = env(&[("@gen:x", "{{y}}"), ("@gen:y", "{{x}}")]);
+        assert!(request().try_target(Some(&vars)).is_err());
+        vars.variables.insert("x".into(), "literal".into());
+        assert_eq!(crate::template::substitute("{{y}}", Some(&vars)), "literal");
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         return Space::new().into();
     }
     let idle = !state.git.jobs.is_busy();
-    let mut list = column![section(t, "Branches", None, None)];
+    let mut list = column![section(t, crate::i18n::tr("Branches"), None, None)];
     for branch in state.git_branches.iter().take(BRANCHES_SHOWN) {
         let mark: Element<'a, Message> = if branch.is_head {
             icons::check().size(ICON_SM).color(t.accent_text).into()
@@ -37,7 +37,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         let switch = (idle && !branch.is_head).then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
         list = list.push(selectable_row(t, content, switch));
     }
-    let name = text_input("New branch", &state.git_new_branch)
+    let name = text_input(crate::i18n::tr("New branch"), &state.git_new_branch)
         .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
         .size(TEXT_SM)
@@ -45,7 +45,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         .style(move |_, s| field::field(t, s));
     let create = icon_button(t, icons::plus(), IconSize::Small).on_press_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)));
     list.push(
-        container(row![name, tooltip::tooltip(t, create, "Create branch", None)].spacing(SPACE_XS).align_y(Alignment::Center))
+        container(row![name, tooltip::tooltip(t, create, crate::i18n::tr("Create branch"), None)].spacing(SPACE_XS).align_y(Alignment::Center))
             .padding([SPACE_XS, SPACE_LG]),
     )
     .into()
@@ -53,7 +53,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
 
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
-    let mut list = column![section(t, "Repositories", Some(state.git_repos.len()), None)];
+    let mut list = column![section(t, crate::i18n::tr("Repositories"), Some(state.git_repos.len()), None)];
     for repo in &state.git_repos {
         let active = repo.id == state.git_active_repo;
         let summary = state.git_repo_summaries.iter().find(|s| s.id == repo.id);
@@ -71,9 +71,9 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 }
                 content = content.push(text(branch.as_str()).size(TEXT_CAPTION).font(MONO).color(t.text_subtle));
             }
-            Some(RepoHealth::Missing) => content = content.push(text("Folder missing").size(TEXT_CAPTION).color(t.status.error)),
-            Some(RepoHealth::NotARepository) => content = content.push(text("Not a repo").size(TEXT_CAPTION).color(t.status.error)),
-            Some(RepoHealth::Failed(_)) => content = content.push(text("Unreadable").size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::Missing) => content = content.push(text(crate::i18n::tr("Folder missing")).size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::NotARepository) => content = content.push(text(crate::i18n::tr("Not a repo")).size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::Failed(_)) => content = content.push(text(crate::i18n::tr("Unreadable")).size(TEXT_CAPTION).color(t.status.error)),
             None => {}
         }
         let row_el = selectable_row(t, content.spacing(SPACE_MD), Some(Message::Git(GitMsg::SelectRepo(repo.id.clone()))));
@@ -82,7 +82,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         } else {
             let remove = icon_button(t, icons::close(), IconSize::Small)
                 .on_press_maybe(idle.then(|| Message::Git(GitMsg::RemoveRepo(repo.id.clone()))));
-            let actions = container(tooltip::tooltip(t, remove, "Remove from Rustman", None))
+            let actions = container(tooltip::tooltip(t, remove, crate::i18n::tr("Remove from Rustman"), None))
                 .width(Length::Fill)
                 .height(ROW_HEIGHT)
                 .align_x(Alignment::End)
@@ -94,14 +94,14 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             list = list.push(hover(row_el, actions));
         }
     }
-    let url = text_input("Clone from URL", &state.git_clone_url)
+    let url = text_input(crate::i18n::tr("Clone from URL"), &state.git_clone_url)
         .on_input(|v| Message::Git(GitMsg::CloneUrlChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)))
         .size(TEXT_SM)
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
-    let clone = button(t, "Clone", Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)));
-    let open = button_with_icon(t, icons::folder(), "Open folder…", Variant::Ghost, Size::Compact)
+    let clone = button(t, crate::i18n::tr("Clone"), Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)));
+    let open = button_with_icon(t, icons::folder(), crate::i18n::tr("Open folder…"), Variant::Ghost, Size::Compact)
         .on_press_maybe(idle.then_some(Message::Git(GitMsg::OpenFolder)));
     list.push(
         container(column![row![url, clone].spacing(SPACE_XS).align_y(Alignment::Center), open].spacing(SPACE_XS))

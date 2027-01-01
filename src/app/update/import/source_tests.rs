@@ -3,7 +3,7 @@
 use crate::app::AppState;
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::AuthType;
-use crate::message::{ImportMsg, Message, RefreshMsg, RequestMsg, UrlMsg};
+use crate::message::{CommandMsg, ImportMsg, Message, RefreshMsg, RequestMsg, UrlMsg};
 use crate::state::source::RefreshPhase;
 use crate::test_support::{TempDir, serve_once};
 
@@ -54,7 +54,7 @@ fn serve_at_host(state: &mut AppState, response: Vec<u8>) -> std::thread::JoinHa
 
 fn import_url(state: &mut AppState, url: &str, header_value: &str) {
     let url_msg = |msg| Message::Import(ImportMsg::Url(msg));
-    send(state, Message::Request(RequestMsg::OpenImportDialog));
+    send(state, Message::Request(RequestMsg::Command(CommandMsg::OpenDialog)));
     send(state, url_msg(UrlMsg::UrlChanged(url.to_owned())));
     send(state, url_msg(UrlMsg::HeaderValueChanged(header_value.to_owned())));
     send(state, url_msg(UrlMsg::Submitted));
@@ -118,7 +118,7 @@ fn a_failed_fetch_says_why_and_imports_nothing() {
     let shown = state.url_import.error.clone().unwrap_or_default();
     assert!(shown.starts_with("Couldn't fetch it."), "{shown}");
 
-    send(&mut state, Message::Request(RequestMsg::CloseImportDialog));
+    send(&mut state, Message::Request(RequestMsg::Command(CommandMsg::CloseDialog)));
     assert!(state.url_import.error.is_none() && !state.url_import.fetching);
 }
 

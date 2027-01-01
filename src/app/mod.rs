@@ -15,6 +15,8 @@ use crate::{
 };
 
 mod boot;
+#[cfg(feature = "mcp")]
+pub(crate) mod mcp;
 mod request_ops;
 mod scripting;
 mod session;
@@ -28,6 +30,12 @@ pub(crate) use boot::data_dir;
 /// Transient state of the main window's chrome. Never persisted.
 #[derive(Debug, Default)]
 pub struct Chrome {
+    #[cfg(feature = "mcp")]
+    pub agent: Option<mcp::Session>,
+    #[cfg(feature = "mcp")]
+    pub agent_ready: bool,
+    #[cfg(feature = "mcp")]
+    pub mcp_pending: Option<std::sync::Arc<mcp::Call>>,
     pub open_menu: Option<crate::message::MenuId>,
     pub maximized: bool,
     /// The window's logical size, once known.
@@ -74,9 +82,6 @@ impl WindowPrefs {
         }
     }
 }
-
-/// Request timeouts below this are taken as a mistake.
-const MIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub struct AppState {
     pub tabs: TabManager,
@@ -168,6 +173,7 @@ pub struct AppState {
     /// Default request timeout in ms, applied to every request (used to be
     /// configurable per-tab; moved to a single global setting).
     pub default_timeout_ms: u64,
+    pub language: crate::i18n::Language,
     /// Raw text of the timeout input in the Settings panel.
     pub default_timeout_text: String,
 
@@ -219,6 +225,10 @@ impl AppState {
     /// A dialog, the palette or Settings covers the window and owns the
     /// keyboard.
     pub(crate) fn modal_open(&self) -> bool {
+        #[cfg(feature = "mcp")]
+        if self.chrome.mcp_pending.is_some() {
+            return true;
+        }
         self.palette_open
             || self.close_confirm_tab.is_some()
             || self.git_restore_confirm.is_some()
@@ -233,12 +243,11 @@ impl AppState {
             || self.settings_page.is_some()
     }
 
-    /// The timeout requests are sent with: the typed one, or the stock one
-    /// when it is under [`MIN_TIMEOUT`] (a stale or mistyped setting, `0`
-    /// and text included).
+    /// The timeout requests without their own are sent with: the typed one,
+    /// or the stock one when it is too short to be meant (a stale or mistyped
+    /// setting, `0` and text included).
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
-        let typed = std::time::Duration::from_millis(self.default_timeout_ms);
-        if typed >= MIN_TIMEOUT { typed } else { rustman_core::run::SendOptions::default().timeout }
+        rustman_core::run::timeout_or(Some(self.default_timeout_ms), rustman_core::run::SendOptions::default().timeout)
     }
 
     /// Whether the typed timeout is being replaced by the stock one.
@@ -418,7 +427,7 @@ pub fn run() -> iced::Result {
     )
         .title("Rustman")
         .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
+        .font(crate::ui::theme::MONO_BYTES)
         .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice())
         .default_font(crate::ui::theme::UI_FONT)
@@ -441,13 +450,23 @@ fn view(state: &AppState) -> Element<'_, Message> {
 fn app_icon() -> Option<iced::window::Icon> {
     const ICON_BYTES: &[u8] = include_bytes!("../../public/icon.png");
 
-    match iced::window::icon::from_file_data(ICON_BYTES, Some(image::ImageFormat::Png)) {
+    let pixels = image::load_from_memory_with_format(ICON_BYTES, image::ImageFormat::Png)
+        .inspect_err(|err| log::warn!("could not decode public/icon.png: {err}"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = pixels.dimensions();
+    match iced::window::icon::from_rgba(pixels.into_raw(), width, height) {
         Ok(icon) => Some(icon),
         Err(err) => {
             log::warn!("could not build the app icon from public/icon.png: {err}");
             None
         }
     }
+}
+
+#[test]
+fn bundled_window_icon_decodes() {
+    assert!(app_icon().is_some());
 }
 
 /// Runs `task` to the end, feeding each message it produces, and those of

@@ -27,6 +27,24 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             state.write(vec![Change::ActivateEnvironment { id: Some(id.clone()) }]);
         }
         SidebarMsg::EnvironmentToggleEdit(id) => toggle_edit(state, id),
+        SidebarMsg::EnvironmentGeneratorAdded(env_id)
+            if state.sidebar.env_editing.as_deref() == Some(&env_id) => {
+                state.sidebar.sync_env_rows(&state.environments);
+                let Some(env) = state.environments.iter().find(|e| e.id == env_id) else { return };
+                let mut row = KeyValue::new_empty();
+                for n in 1..=env.variables.len() + 1 {
+                    let name = if n == 1 { "testEmail".to_owned() } else { format!("testEmail{n}") };
+                    let key = format!("@gen:{name}");
+                    if !env.variables.contains_key(&key) && !env.variables.contains_key(&name) {
+                        row.key = key;
+                        break;
+                    }
+                }
+                row.value = "qa+{{$guid}}@example.com".into();
+                let key = row.key.clone();
+                state.sidebar.env_edit_rows.push(row);
+                rekey(state, &env_id, &[&key]);
+            }
         SidebarMsg::EnvironmentVarAdded(env_id)
             if state.sidebar.env_editing.as_deref() == Some(&env_id) => {
                 state.sidebar.env_edit_rows.push(KeyValue::new_empty());
@@ -150,6 +168,16 @@ mod tests {
     }
 
     #[test]
+    fn generator_button_preserves_names_and_saves_only_the_template() {
+        let (mut state, _dir, id) = editing(&[("testEmail", "fixed")]);
+        send(&mut state, SidebarMsg::EnvironmentGeneratorAdded(id));
+        let vars = &state.environments[0].variables;
+        assert_eq!(vars["testEmail"], "fixed");
+        assert_eq!(vars["@gen:testEmail2"], "qa+{{$guid}}@example.com");
+        assert!(!vars.contains_key("testEmail2"));
+    }
+
+    #[test]
     fn a_value_a_script_set_survives_typing_in_another_row() {
         let (mut state, dir, id) = editing(&[("base", "https://x"), ("token", "old")]);
         state.environments[0].variables.insert("token".into(), "fresh".into());
@@ -229,6 +257,6 @@ mod tests {
         request(&mut state, crate::message::RequestMsg::ExportCurl);
         assert!(state.curl_modal_command.contains("https://api.example/users"), "{}", state.curl_modal_command);
         request(&mut state, crate::message::RequestMsg::CurlKeepVariablesToggled);
-        assert!(state.curl_modal_command.contains("{{base}}/users"), "{}", state.curl_modal_command);
+        assert!(state.curl_modal_command.contains("--url '{{base}}/users'"), "{}", state.curl_modal_command);
     }
 }

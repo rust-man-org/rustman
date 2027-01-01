@@ -24,7 +24,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     if let Some(err) = &tab.script_error {
         col = col.push(
             container(column![
-                text("Script error")
+                text(crate::i18n::tr("Script error"))
                     .size(13)
                     .color(Palette::error())
                     .font(crate::ui::theme::UI_FONT_MEDIUM),

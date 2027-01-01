@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use iced::Task;
-use rustman_core::run::{Runner, SendOptions};
+use rustman_core::run::{Runner, SendOptions, timeout_or};
 use rustman_core::script::prepare;
+use rustman_core::template::Builtins;
 use rustman_core::store::{Change, WorkspaceStore};
 
 use crate::{
@@ -64,9 +65,18 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let mut model = state.tabs.active_tab().to_request();
     let env = state.environments.iter_mut().find(|e| e.is_active);
     let env_id = env.as_ref().map(|e| e.id.clone());
-    let scripts = prepare(&Engine, &global_script, &mut model, env);
+    let mut scripts = prepare(&Engine, &global_script, &mut model, env);
     scripting::save_env_changes(state, env_id.as_deref(), &scripts);
+    let target = if scripts.error.is_some() {
+        model.target(state.active_env(), Builtins::Keep)
+    } else {
+        model.try_target(state.active_env()).unwrap_or_else(|error| {
+            scripts.error = Some(error);
+            model.target(state.active_env(), Builtins::Keep)
+        })
+    };
     let tab = state.tabs.active_tab_mut();
+    tab.sent = Some(crate::state::response_view::Sent::new(&model.method, &target.display_url(), std::time::Instant::now()));
     tab.set_script_logs(scripts.logs);
     tab.script_error.clone_from(&scripts.error);
     tab.test_results.clear();
@@ -91,7 +101,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let tab_id = tab.id.clone();
     let runner = Runner::new(
         ReqwestTransport::new(client),
-        send_options(state.request_timeout()),
+        send_options(timeout_or(model.timeout_ms, state.request_timeout())),
     );
 
     Task::perform(
@@ -99,7 +109,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                execution = runner.execute(model.resolve(active_env.as_ref())) => {
+                execution = runner.execute(model.resolve_at(active_env.as_ref(), target)) => {
                     Some(HttpResult { tab_id, env_id, request: model, response: execution.into() })
                 }
             }
@@ -236,7 +246,10 @@ mod tests {
         }];
         let (url, server) = serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
         let tab = state.tabs.active_tab_mut();
-        tab.url = url;
+        tab.url = format!("{url}/") + "{{$guid}}?id={{$guid}}";
+        tab.params = vec![KeyValue {
+            id: "q".into(), key: "id".into(), value: "{{$guid}}".into(), enabled: true,
+        }];
         tab.method = HttpMethod::Post;
         tab.body_type = BodyType::Text;
         tab.reset_body_editor("typed");
@@ -255,6 +268,12 @@ mod tests {
         let tab = state.tabs.active_tab();
         assert_eq!(tab.response.as_ref().and_then(|r| r.error.clone()), None);
         let wire = server.join().unwrap();
+        let path = wire.split_whitespace().nth(1).unwrap();
+        let (id, query) = path.trim_start_matches('/').split_once("?id=").unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert!(uuid::Uuid::parse_str(query).is_ok());
+        assert_ne!(id, query);
+        assert_eq!(tab.sent.as_ref().unwrap().request_line, format!("POST {url}{path}"));
         assert!(wire.to_ascii_lowercase().contains("x-token: new"), "set_env then {{{{token}}}}: {wire}");
         assert!(wire.ends_with("\r\n\r\nsent"), "set_body is what goes out: {wire}");
         assert_eq!(tab.script_error, None);

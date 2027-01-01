@@ -108,6 +108,7 @@ pub enum SidebarMsg {
     EnvironmentDeleted(String),
     EnvironmentToggleEdit(String),
     EnvironmentVarAdded(String),
+    EnvironmentGeneratorAdded(String),
     /// Environment id, row id, then the new text.
     EnvironmentVarKeyChanged(String, String, String),
     EnvironmentVarValueChanged(String, String, String),
@@ -159,85 +160,18 @@ pub enum RequestMsg {
     UrlEdited(iced::widget::text_editor::Action),
     MethodChanged(crate::domain::request::HttpMethod),
     TabSelected(RequestTab),
-    // Headers
-    // Header and param rows go by id: an index from the last frame points
-    // at another row once one before it is removed.
-    HeaderToggled(String),
-    HeaderKeyChanged(String, String),
-    HeaderValueChanged(String, String),
-    HeaderAdded,
-    HeaderRemoved(String),
-    /// Typing into the headers table's placeholder row adds a row.
-    HeaderAppended(KvField, String),
-    HeadersBulkToggle,
-    HeadersBulkEdited(iced::widget::text_editor::Action),
-    // Params
-    ParamToggled(String),
-    ParamKeyChanged(String, String),
-    ParamValueChanged(String, String),
-    ParamAdded,
-    ParamRemoved(String),
-    /// Typing into the params table's placeholder row adds a row.
-    ParamAppended(KvField, String),
-    ParamsBulkToggle,
-    ParamsBulkEdited(iced::widget::text_editor::Action),
-    // Body
+    Row(Rows, RowEdit),
+    /// Typing into a table's placeholder row adds a row.
+    RowAppended(Rows, KvField, String),
     BodyTypeChanged(crate::domain::request::BodyType),
     BodyEdited(iced_code_editor::Message),
     GraphQLVariablesEdited(iced_code_editor::Message),
-    FormFieldAdded,
-    FormFieldRemoved(String),
-    FormFieldKeyChanged(String, String),
-    FormFieldValueChanged(String, String),
-    /// Toggle the expanded (paged) editor for a big form value.
-    FormValueExpandToggled(String),
-    FormValuePagePrev(String),
-    FormValuePageNext(String),
-    /// Editor events from an expanded form editor. Content edits write back
-    /// into the field value at once (see `FormValueEditor::update_editor`).
-    FormValueEdited(String, iced_code_editor::Message),
-    /// Copy a form field's full value to the clipboard.
-    FormValueCopy(String),
-    /// URL-bar input too large to be a URL and not a recognized command.
-    /// Dropped (the old URL is kept) so megabytes can never sit in the
-    /// single-line input and freeze its per-grapheme layout every frame.
-    /// Carries the rejected byte length for the status message.
-    OversizedUrlRejected(usize),
-    // Auth
-    AuthTypeChanged(String),
-    BearerTokenChanged(String),
-    BasicUserChanged(String),
-    BasicPassChanged(String),
-    ApiKeyNameChanged(String),
-    ApiKeyValueChanged(String),
-    ApiKeyLocationChanged(String),
-    CookieStringChanged(String),
-    ToggleBasicPassVisibility,
-    // JWT auth
-    JwtSecretChanged(String),
-    JwtSubjectChanged(String),
-    JwtAlgoChanged(String),
-    // Form file upload
-    FormFieldTypeToggled(String),
-    FormFieldPickFile(String),
-    /// A file read for form field `field_id` of tab `tab_id`, or why it
-    /// couldn't be.
-    FormFieldFilePicked {
-        tab_id: String,
-        field_id: String,
-        /// The path a pasted command named the file by; `None` when it was
-        /// picked in the file dialog.
-        pasted_path: Option<String>,
-        file: Result<PickedFile, String>,
-    },
-    // Scripts
+    Form(FormMsg),
+    Auth(AuthEdit),
+    TimeoutChanged(String),
     PreRequestScriptEdited(iced_code_editor::Message),
     TestScriptEdited(iced_code_editor::Message),
-    // WebSocket
-    WsConnect,
-    WsDisconnect,
-    WsMessageChanged(String),
-    WsSend,
+    Socket(SocketMsg),
     // Tabs
     NewTab,
     /// By tab id: an index would point at another tab once an earlier
@@ -255,38 +189,7 @@ pub enum RequestMsg {
     /// A field edit made by pasting: an undo step of its own.
     Pasted(Box<RequestMsg>),
     SaveRequest,
-    ImportCurl(String),
-    ImportHttpie(String),
-    /// A command parsed off the UI thread (clipboard/file import, or a large
-    /// URL-bar paste). Applied exactly like a synchronous import; carries the
-    /// original byte length for the paste-guard check.
-    ImportCommandParsed {
-        /// The tab the command was pasted into; the user may have switched
-        /// tabs while it parsed.
-        tab_id: String,
-        parsed: crate::services::curl::ParsedCurl,
-        cmd_len: usize,
-    },
-    /// A background command parse died before producing a result.
-    ImportCommandFailed(String),
-    /// Import dialog (clipboard/file path that never puts megabytes through
-    /// a text widget — see `URL_GUARD_LEN`).
-    OpenImportDialog,
-    CloseImportDialog,
-    ImportFromClipboard,
-    /// The clipboard's text, for the tab that was active when the import
-    /// was asked for.
-    ImportClipboardText {
-        tab_id: String,
-        text: Option<String>,
-    },
-    ImportFromFile,
-    /// The picked file's name and its bytes, or why they couldn't be read,
-    /// for the tab that was active when the import was asked for.
-    ImportFileReady {
-        tab_id: String,
-        file: Option<(String, Result<Vec<u8>, String>)>,
-    },
+    Command(CommandMsg),
     ExportCurl,
     /// The cURL dialog's "keep {{variables}}" toggle.
     CurlKeepVariablesToggled,
@@ -299,6 +202,117 @@ pub enum RequestMsg {
     /// task sends back (a Ctrl+V clipboard read) can arrive after a tab
     /// switch. Dropped once that tab is closed.
     ForTab(String, Box<RequestMsg>),
+}
+
+/// The key-value tables of a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    Headers,
+    Params,
+}
+
+/// An edit to a table. Rows go by id: an index from the last frame points at
+/// another row once one before it is removed.
+#[derive(Debug, Clone)]
+pub enum RowEdit {
+    Toggled(String),
+    KeyChanged(String, String),
+    ValueChanged(String, String),
+    Added,
+    Removed(String),
+    BulkToggled,
+    BulkEdited(iced::widget::text_editor::Action),
+}
+
+#[derive(Debug, Clone)]
+pub enum AuthEdit {
+    Type(String),
+    BearerToken(String),
+    BasicUser(String),
+    BasicPass(String),
+    PassVisibilityToggled,
+    ApiKeyName(String),
+    ApiKeyValue(String),
+    ApiKeyLocation(String),
+    Cookies(String),
+    JwtSecret(String),
+    JwtSubject(String),
+    JwtAlgo(String),
+}
+
+/// Form fields, by id.
+#[derive(Debug, Clone)]
+pub enum FormMsg {
+    Added,
+    Removed(String),
+    KeyChanged(String, String),
+    ValueChanged(String, String),
+    TypeToggled(String),
+    PickFile(String),
+    /// A file read for form field `field_id` of tab `tab_id`, or why it
+    /// couldn't be.
+    FilePicked {
+        tab_id: String,
+        field_id: String,
+        /// The path a pasted command named the file by; `None` when it was
+        /// picked in the file dialog.
+        pasted_path: Option<String>,
+        file: Result<PickedFile, String>,
+    },
+    /// Toggle the expanded (paged) editor for a big value.
+    ExpandToggled(String),
+    PagePrev(String),
+    PageNext(String),
+    /// An expanded editor's event. Content edits write back into the value
+    /// at once (see `FormValueEditor::update_editor`).
+    ValueEdited(String, iced_code_editor::Message),
+    CopyValue(String),
+}
+
+/// Importing a cURL or HTTPie command.
+#[derive(Debug, Clone)]
+pub enum CommandMsg {
+    Curl(String),
+    Httpie(String),
+    /// A command parsed off the UI thread, applied exactly like a
+    /// synchronous import.
+    Parsed {
+        /// The tab the command was pasted into; the user may have switched
+        /// tabs while it parsed.
+        tab_id: String,
+        parsed: crate::services::curl::ParsedCurl,
+        /// The original byte length, for the paste-guard check.
+        cmd_len: usize,
+    },
+    /// A background parse died before producing a result.
+    Failed(String),
+    /// URL-bar input of this many bytes that isn't a command. The old URL is
+    /// kept: megabytes in the single-line input would freeze its layout.
+    TooLargeForUrl(usize),
+    OpenDialog,
+    CloseDialog,
+    FromClipboard,
+    /// The clipboard's text, for the tab that was active when the import
+    /// was asked for.
+    ClipboardText {
+        tab_id: String,
+        text: Option<String>,
+    },
+    FromFile,
+    /// The picked file's name and its bytes, or why they couldn't be read,
+    /// for the tab that was active when the import was asked for.
+    FileReady {
+        tab_id: String,
+        file: Option<(String, Result<Vec<u8>, String>)>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum SocketMsg {
+    Connect,
+    Disconnect,
+    DraftChanged(String),
+    Send,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -659,6 +673,12 @@ pub enum WindowMsg {
 
 #[derive(Debug, Clone)]
 pub enum AppMsg {
+    #[cfg(feature = "mcp")]
+    Agent(std::sync::Arc<crate::app::mcp::Call>),
+    #[cfg(feature = "mcp")]
+    AgentDecision(uuid::Uuid, bool),
+    #[cfg(feature = "mcp")]
+    AgentState(uuid::Uuid, bool),
     HttpResponse {
         generation: u64,
         result: Box<HttpResult>,
@@ -725,12 +745,19 @@ pub enum FormatTarget {
 
 #[derive(Debug, Clone)]
 pub enum SettingsMsg {
+    #[cfg(feature = "mcp")]
+    PairAgent(String),
+    #[cfg(feature = "mcp")]
+    CopyPairCode,
+    #[cfg(feature = "mcp")]
+    DisconnectAgent,
     /// Open Settings on this page, or switch to it.
     PageSelected(crate::ui::settings::Page),
     Closed,
     ThemeChanged(usize),
     LayoutDirectionToggled,
     ZoomSelected(f64),
+    LanguageChanged(crate::i18n::Language),
     DefaultTimeoutChanged(String),
     GitNameChanged(String),
     GitEmailChanged(String),

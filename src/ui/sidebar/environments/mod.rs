@@ -9,15 +9,15 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
-use crate::ui::components::button::{self, Size, Variant, button_with_icon};
+use crate::ui::components::button::{Size, Variant, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     LINE_MD, LINE_SM, line,
-    CONTROL_SM, HAIRLINE, ICON_LG, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_SM, ICON_LG, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
     UI_FONT, UI_FONT_MEDIUM,
 };
 
@@ -50,24 +50,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let new = button_with_icon(t, icons::plus(), "New", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::plus(), crate::i18n::tr("New"), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
-    container(
-        row![
-            text("Environments").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
-            Space::new().width(Length::Fill),
-            new,
-        ]
-        .align_y(Alignment::Center),
-    )
-    .height(TAB_STRIP_HEIGHT - HAIRLINE)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .align_y(Alignment::Center)
-    .into()
+    super::header(t, crate::i18n::tr("Environments"), new)
 }
 
 fn environment_row<'a>(state: &'a AppState, t: &'static Tokens, env: &'a AppEnvironment) -> Element<'a, Message> {
@@ -88,7 +73,7 @@ fn environment_row<'a>(state: &'a AppState, t: &'static Tokens, env: &'a AppEnvi
     ]
     .align_y(Alignment::Center);
     if env.is_active {
-        content = content.push(text("Active").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
+        content = content.push(text(crate::i18n::tr("Active")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
     }
     let active = env.is_active;
     let fill = active.then_some(t.accent_soft);
@@ -140,16 +125,16 @@ fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'stat
     let side = Message::Sidebar;
     let mut entries = Vec::new();
     if !env.is_active {
-        entries.push(Item::new("Use this environment", side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
+        entries.push(Item::new(crate::i18n::tr("Use this environment"), side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
     }
     entries.push(
-        Item::new("Rename", side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
+        Item::new(crate::i18n::tr("Rename"), side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
             .icon(icons::edit())
             .into(),
     );
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Delete", side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
+        Item::new(crate::i18n::tr("Delete"), side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into(),
@@ -167,7 +152,7 @@ fn accent_bar<'a>(t: &'static Tokens) -> Element<'a, Message> {
 }
 
 fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
-    let input = text_input("Name", name)
+    let input = text_input(crate::i18n::tr("Name"), name)
         .id(rename_input_id())
         .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
         .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
@@ -190,8 +175,8 @@ fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
 /// borderless until focused, a remove button on hover, and an add row.
 fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> Element<'a, Message> {
     let columns = row![
-        text("Variable").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
-        text("Value").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
+        text(crate::i18n::tr("Variable")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
+        text(crate::i18n::tr("Value")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
     ]
     .spacing(SPACE_MD);
     let mut table = column![container(columns).height(CONTROL_SM).align_y(Alignment::End).padding(Padding {
@@ -203,25 +188,26 @@ fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> E
     for (index, variable) in rows.iter().enumerate() {
         table = table.push(variable_row(t, env_id, variable, shadowed(rows, index)));
     }
-    let add = iced::widget::button(
-        row![icons::plus().size(ICON_SM), text("Add variable").size(TEXT_SM)]
-            .spacing(SPACE_XS + 2.0)
-            .align_y(Alignment::Center),
-    )
-    .on_press(Message::Sidebar(SidebarMsg::EnvironmentVarAdded(env_id.to_owned())))
-    .padding([0.0, SPACE_XS])
-    .height(CONTROL_SM)
-    .style(move |_, status| button::style(t, Variant::Ghost, status));
+    let add = |label, message| button_with_icon(t, icons::plus(), label, Variant::Ghost, Size::Compact).on_press(Message::Sidebar(message));
+    table = table.push(
+        container(row![
+            add(crate::i18n::tr("Add variable"), SidebarMsg::EnvironmentVarAdded(env_id.to_owned())),
+            add(crate::i18n::tr("Generator"), SidebarMsg::EnvironmentGeneratorAdded(env_id.to_owned())),
+        ])
+        .height(ROW_HEIGHT)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            left: INSET - SPACE_MD,
+            ..Padding::ZERO
+        }),
+    );
+    if rows.iter().any(|r| r.key.starts_with("@gen:")) {
+        table = table.push(
+            container(text(crate::i18n::tr("Use @gen:name as {{name}}")).size(TEXT_CAPTION).color(t.text_muted))
+                .padding(Padding { left: INSET, ..Padding::ZERO }),
+        );
+    }
     table
-        .push(
-            container(add)
-                .height(ROW_HEIGHT)
-                .align_y(Alignment::Center)
-                .padding(Padding {
-                    left: INSET - SPACE_XS,
-                    ..Padding::ZERO
-                }),
-        )
         .push(Space::new().height(SPACE_XS))
         .into()
 }
@@ -275,7 +261,7 @@ fn variable_row<'a>(
     // fields instead would rebuild them, and drop the focus of the one being
     // typed in, as the name turns into a duplicate.
     let actions: Element<'a, Message> = if duplicate {
-        tooltip::tooltip(t, actions, "Duplicate name: only the first row's value is used", None)
+        tooltip::tooltip(t, actions, crate::i18n::tr("Duplicate name: only the first row's value is used"), None)
     } else {
         actions.into()
     };
@@ -283,12 +269,12 @@ fn variable_row<'a>(
 }
 
 fn empty_state<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let create = button_with_icon(t, icons::plus(), "Create an environment", Variant::Secondary, Size::Regular)
+    let create = button_with_icon(t, icons::plus(), crate::i18n::tr("Create an environment"), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         column![
-            text("No environments yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.")
+            text(crate::i18n::tr("No environments yet")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(crate::i18n::tr("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies."))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

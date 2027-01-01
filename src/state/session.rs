@@ -14,6 +14,8 @@ use super::tabs::TabSnapshot;
 /// it does have instead of failing as a whole and resetting all of them.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSession {
+    #[serde(default, skip_serializing_if = "crate::i18n::Language::is_system")]
+    pub language: crate::i18n::Language,
     #[serde(default, deserialize_with = "lenient_tabs")]
     pub tabs: Vec<TabSnapshot>,
     #[serde(default)]

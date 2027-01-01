@@ -72,6 +72,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         window_width: state.window_prefs.window_size.map(|s| s.width),
         window_height: state.window_prefs.window_size.map(|s| s.height),
         ui_scale: state.ui_scale,
+        language: state.language,
         default_timeout_ms: state.default_timeout_ms,
         global_pre_request_script: state.global_pre_request_editor.text(),
         global_test_script: state.global_test_editor.text(),
@@ -116,6 +117,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     } else {
         crate::state::session::default_ui_scale()
     };
+    state.language = sess.language;
     state.default_timeout_ms = sess.default_timeout_ms;
     state.default_timeout_text = sess.default_timeout_ms.to_string();
     state.global_pre_request_editor =
@@ -197,6 +199,8 @@ mod round_trip_tests {
             let _ = crate::app::update::update(state, msg);
         };
 
+        send(&mut state, Message::Settings(SettingsMsg::LanguageChanged(crate::i18n::Language::SimplifiedChinese)));
+        assert_eq!(state.tabs.active_tab().body_editor.language(), iced_code_editor::Language::ChineseSimplified);
         send(&mut state, Message::Settings(SettingsMsg::ThemeChanged(2)));
         send(&mut state, Message::Settings(SettingsMsg::LayoutDirectionToggled));
         send(
@@ -254,6 +258,8 @@ mod round_trip_tests {
         assert_eq!(restored.theme_idx, 2);
         let fresh_layout = crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;
         assert_eq!(restored.horizontal_layout, !fresh_layout, "layout direction, toggled once");
+        assert_eq!(restored.language, crate::i18n::Language::SimplifiedChinese);
+        assert_eq!(restored.tabs.active_tab().body_editor.language(), iced_code_editor::Language::ChineseSimplified);
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");
         assert_eq!(restored.git_user_name, "Ada Lovelace");

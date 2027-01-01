@@ -15,8 +15,8 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
+    TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
 /// The commit message box, focused when a switch prompt sends the user to
@@ -50,29 +50,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status: Element<'a, Message> = if state.git.jobs.is_busy() {
-        text("Working…").size(TEXT_SM).color(t.text_muted).into()
+        text(crate::i18n::tr("Working…")).size(TEXT_SM).color(t.text_muted).into()
     } else {
         Space::new().into()
     };
     let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
-    container(
-        row![
-            text("Source control").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
-            Space::new().width(Length::Fill),
-            status,
-            tooltip::tooltip(t, refresh, "Refresh", None),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center),
-    )
-    .height(TAB_STRIP_HEIGHT - HAIRLINE)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .align_y(Alignment::Center)
-    .into()
+    super::header(t, crate::i18n::tr("Source control"), row![status, tooltip::tooltip(t, refresh, crate::i18n::tr("Refresh"), None)].spacing(SPACE_MD).align_y(Alignment::Center))
 }
 
 /// The active repository and branch, the commit box and sync buttons.
@@ -95,7 +78,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     .align_y(Alignment::Center);
 
     let busy = state.git.jobs.is_busy();
-    let message = text_input("Commit message", &state.git_commit_message)
+    let message = text_input(crate::i18n::tr("Commit message"), &state.git_commit_message)
         .id(COMMIT_INPUT_ID)
         .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
         .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
@@ -103,7 +86,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         .padding([SPACE_XS + 2.0, SPACE_MD])
         .style(move |_, s| field::field(t, s));
     let ready = !busy && !state.git_commit_message.trim().is_empty();
-    let commit = button_with_icon(t, icons::check(), "Commit", Variant::Primary, Size::Regular)
+    let commit = button_with_icon(t, icons::check(), crate::i18n::tr("Commit"), Variant::Primary, Size::Regular)
         .on_press_maybe(ready.then_some(Message::Git(GitMsg::Commit)))
         .width(Length::Fill);
 
@@ -127,7 +110,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let identity = crate::state::git::commit_identity(&state.git_user_name, &state.git_user_email, state.git.repo_identity.as_ref());
     match identity {
         Some(identity) => iced::widget::button(
-            text(format!("Committing as {} <{}>", identity.name, identity.email))
+            text(crate::i18n::fill("Committing as {name} <{email}>", &[("name", &identity.name), ("email", &identity.email)]))
                 .size(TEXT_CAPTION)
                 .color(t.text_subtle),
         )
@@ -135,7 +118,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         .style(iced::widget::button::text)
         .on_press(open_settings)
         .into(),
-        None => button(t, "Set your name and email to commit", Variant::Ghost, Size::Compact)
+        None => button(t, crate::i18n::tr("Set your name and email to commit"), Variant::Ghost, Size::Compact)
             .on_press(open_settings)
             .into(),
     }
@@ -156,9 +139,9 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         return row![
             counts,
             Space::new().width(Length::Fill),
-            action(icons::refresh(), "Fetch", GitMsg::Fetch),
-            action(icons::pull(), "Pull", GitMsg::Pull),
-            action(icons::push(), "Push", GitMsg::Push),
+            action(icons::refresh(), crate::i18n::tr("Fetch"), GitMsg::Fetch),
+            action(icons::pull(), crate::i18n::tr("Pull"), GitMsg::Pull),
+            action(icons::push(), crate::i18n::tr("Push"), GitMsg::Push),
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)
@@ -167,7 +150,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     if is_local {
         return Space::new().into();
     }
-    let remote = text_input("Remote URL", &state.git_remote_input)
+    let remote = text_input(crate::i18n::tr("Remote URL"), &state.git_remote_input)
         .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
         .size(TEXT_SM)
@@ -175,7 +158,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .style(move |_, s| field::field(t, s));
     row![
         remote,
-        button(t, "Set remote", Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
+        button(t, crate::i18n::tr("Set remote"), Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center)
@@ -185,7 +168,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 /// "↑2 ↓1", "Up to date".
 fn sync_counts(ahead: usize, behind: usize) -> String {
     match (ahead, behind) {
-        (0, 0) => "Up to date".to_owned(),
+        (0, 0) => crate::i18n::tr("Up to date").to_owned(),
         (a, 0) => format!("↑{a}"),
         (0, b) => format!("↓{b}"),
         (a, b) => format!("↑{a} ↓{b}"),

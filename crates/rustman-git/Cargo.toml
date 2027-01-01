@@ -3,6 +3,7 @@ name = "rustman-git"
 description = "Rustman's git-backed collection store and repository registry"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true

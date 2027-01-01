@@ -1,10 +1,13 @@
 //! History rows prepared for display: grouped by day, URLs split so the
 //! path leads and the host can be muted.
 
-use chrono::{Datelike, Local, NaiveDate};
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Unit, ZonedDateTime};
 
 use crate::app::AppState;
 use crate::domain::history::HistorySummary;
+use crate::consts::OVERFLOW_SLACK_PX;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{SPACE_MD, TEXT_SM};
 use crate::ui::tree_label::{Face, Measured};
@@ -27,12 +30,12 @@ struct Key {
     len: usize,
     newest: String,
     oldest: String,
-    today: NaiveDate,
+    today: Date,
     width_bits: u32,
 }
 
 impl Key {
-    fn matches(&self, history: &[HistorySummary], today: NaiveDate, width: f32) -> bool {
+    fn matches(&self, history: &[HistorySummary], today: Date, width: f32) -> bool {
         self.len == history.len()
             && history.first().is_some_and(|e| e.id == self.newest)
             && history.last().is_some_and(|e| e.id == self.oldest)
@@ -62,7 +65,7 @@ pub struct EntryLine {
 
 impl HistoryCache {
     pub fn sync(&mut self, state: &AppState) -> &[Line] {
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let width = state.sidebar_width;
         if !self.key.as_ref().is_some_and(|k| k.matches(&state.history, today, width)) {
             self.lines = lines(&state.history, today, width);
@@ -78,7 +81,7 @@ impl HistoryCache {
     }
 }
 
-fn lines(history: &[HistorySummary], today: NaiveDate, width: f32) -> Vec<Line> {
+fn lines(history: &[HistorySummary], today: Date, width: f32) -> Vec<Line> {
     sections(history, today)
         .into_iter()
         .map(|item| match item {
@@ -90,14 +93,12 @@ fn lines(history: &[HistorySummary], today: NaiveDate, width: f32) -> Vec<Line> 
 
 fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     let code = u16::try_from(entry.status).unwrap_or(0);
-    let status = if code == 0 { "Error".to_owned() } else { code.to_string() };
+    let status = if code == 0 { crate::i18n::tr("Error").to_owned() } else { code.to_string() };
     let (host, path) = split_url(&entry.url);
     let status_width = Measured::new(status.as_str(), TEXT_SM, Face::Medium).width();
-    let budget = width - 3.0 * SPACE_MD - *METHOD_COLUMN - status_width;
+    let budget = width - 3.0 * SPACE_MD - *METHOD_COLUMN - status_width - OVERFLOW_SLACK_PX;
     let (host, path) = fit_url(host, path, budget);
-    let time = chrono::DateTime::from_timestamp_millis(entry.timestamp)
-        .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
-        .unwrap_or_default();
+    let time = local(entry.timestamp).map(|t| t.strftime("%H:%M").to_string()).unwrap_or_default();
     EntryLine {
         id: entry.id.clone(),
         method: entry.method.clone(),
@@ -140,13 +141,26 @@ pub fn split_url(url: &str) -> (&str, &str) {
 }
 
 /// "Today", "Yesterday", a weekday within the last week, else the date.
-pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
-    match (today - day).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        2..=6 => day.format("%A").to_string(),
-        _ if day.year() == today.year() => day.format("%b %-d").to_string(),
-        _ => day.format("%b %-d, %Y").to_string(),
+pub fn day_label(day: Date, today: Date) -> String {
+    match day.until((Unit::Day, today)).map_or(0, |gap| gap.get_days()) {
+        0 => crate::i18n::tr("Today").to_owned(),
+        1 => crate::i18n::tr("Yesterday").to_owned(),
+        2..=6 => crate::i18n::tr(weekday(day)).to_owned(),
+        _ if day.year() == today.year() => day.strftime(crate::i18n::tr("%b %-d")).to_string(),
+        _ => day.strftime(crate::i18n::tr("%b %-d, %Y")).to_string(),
+    }
+}
+
+fn weekday(day: Date) -> &'static str {
+    use crate::i18n::key;
+    match day.weekday() {
+        Weekday::Monday => key("Monday"),
+        Weekday::Tuesday => key("Tuesday"),
+        Weekday::Wednesday => key("Wednesday"),
+        Weekday::Thursday => key("Thursday"),
+        Weekday::Friday => key("Friday"),
+        Weekday::Saturday => key("Saturday"),
+        Weekday::Sunday => key("Sunday"),
     }
 }
 
@@ -162,8 +176,12 @@ pub fn duration(ms: i64) -> String {
     }
 }
 
-pub fn local_day(timestamp_ms: i64) -> Option<NaiveDate> {
-    chrono::DateTime::from_timestamp_millis(timestamp_ms).map(|t| t.with_timezone(&Local).date_naive())
+fn local(timestamp_ms: i64) -> Option<ZonedDateTime> {
+    Timestamp::from_millisecond(timestamp_ms).ok().map(|t| t.to_zoned_datetime(TimeZone::system()))
+}
+
+pub fn local_day(timestamp_ms: i64) -> Option<Date> {
+    local(timestamp_ms).map(|t| t.date())
 }
 
 /// One entry, or the header that starts a day.
@@ -175,7 +193,7 @@ pub enum Item {
 
 /// The list, newest first, with a header before each new day. Entries
 /// without a valid timestamp fall under the day of the entry before them.
-pub fn sections(entries: &[HistorySummary], today: NaiveDate) -> Vec<Item> {
+pub fn sections(entries: &[HistorySummary], today: Date) -> Vec<Item> {
     let mut items = Vec::with_capacity(entries.len() + 8);
     let mut current = None;
     for (i, entry) in entries.iter().enumerate() {
@@ -195,8 +213,8 @@ pub fn sections(entries: &[HistorySummary], today: NaiveDate) -> Vec<Item> {
 mod tests {
     use super::*;
 
-    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn date(y: i16, m: i8, d: i8) -> Date {
+        Date::new(y, m, d).unwrap()
     }
 
     #[test]
@@ -243,10 +261,8 @@ mod tests {
 
     #[test]
     fn each_new_day_gets_one_header() {
-        let at = |d: u32, h: u32| {
-            chrono::TimeZone::with_ymd_and_hms(&Local, 2026, 11, d, h, 0, 0)
-                .unwrap()
-                .timestamp_millis()
+        let at = |d: i8, h: i8| {
+            date(2026, 11, d).at(h, 0, 0, 0).to_zoned_datetime(TimeZone::system()).unwrap().timestamp().as_millisecond()
         };
         let entry = |timestamp| HistorySummary {
             id: String::new(),

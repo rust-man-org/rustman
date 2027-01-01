@@ -77,15 +77,19 @@ async fn read_plain(
         .content_length()
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or(0);
-    let mut body = Vec::with_capacity(expected.min(limit));
-    while body.len() <= limit
+    // A peer may announce a large length and then send only a few bytes.
+    let mut body = Vec::with_capacity(expected.min(limit).min(READ_CHUNK));
+    let mut received = 0usize;
+    while received <= limit
         && let Some(chunk) = response.chunk().await.map_err(SendError::ReadBody)?
     {
-        body.extend_from_slice(&chunk);
+        received = received.saturating_add(chunk.len());
+        let keep = chunk.len().min(limit - body.len());
+        body.extend_from_slice(&chunk[..keep]);
     }
     let size = BodySize {
-        wire: body.len(),
-        decoded: body.len(),
+        wire: received,
+        decoded: received,
     };
     Ok((body, size))
 }
@@ -132,10 +136,18 @@ async fn read_decoded(
 
 /// Everything `reader` yields, stopping once past `limit` bytes.
 async fn drain(reader: impl AsyncRead, limit: usize) -> io::Result<Vec<u8>> {
-    let mut reader = pin!(reader);
+    // Probe one extra byte for truncation, even at an exact chunk boundary.
+    let cap = limit.saturating_add(1);
+    let mut reader = pin!(reader.take(u64::try_from(cap).unwrap_or(u64::MAX)));
     let mut body = Vec::new();
     while body.len() <= limit {
-        body.reserve(READ_CHUNK);
+        if body.len() == body.capacity() {
+            let extra = body.len().max(READ_CHUNK).min(cap - body.len());
+            if extra == 0 {
+                break;
+            }
+            body.reserve_exact(extra);
+        }
         if reader.read_buf(&mut body).await? == 0 {
             break;
         }
@@ -194,6 +206,26 @@ mod tests {
             }
         );
         assert!(!out.truncated);
+    }
+
+    #[tokio::test]
+    async fn oversized_plain_chunks_are_counted_but_only_the_prefix_is_copied() {
+        let (body, size) = read_plain(response(None, vec![vec![1; 100_000]]), 8)
+            .await
+            .unwrap();
+        assert_eq!(body, [1; 8]);
+        assert!(body.capacity() < 100_000);
+        assert_eq!(size.wire, 100_000);
+        assert_eq!(size.decoded, size.wire);
+    }
+
+    #[tokio::test]
+    async fn decoded_reads_probe_only_one_extra_byte() {
+        for limit in [0, 1, READ_CHUNK - 1, READ_CHUNK, READ_CHUNK + 1] {
+            let large = vec![0; limit + READ_CHUNK];
+            assert_eq!(drain(&large[..], limit).await.unwrap().len(), limit + 1);
+            assert_eq!(drain(&large[..limit], limit).await.unwrap().len(), limit);
+        }
     }
 
     #[tokio::test]

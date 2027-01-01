@@ -37,17 +37,24 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .collect(),
     );
     let layouts = grid(vec![
-        layout_card(t, "Left / Right", true, state.horizontal_layout),
-        layout_card(t, "Top / Bottom", false, !state.horizontal_layout),
+        layout_card(t, crate::i18n::tr("Left / Right"), true, state.horizontal_layout),
+        layout_card(t, crate::i18n::tr("Top / Bottom"), false, !state.horizontal_layout),
     ]);
     column![
-        section(t, "Theme", "Each theme is a full token set, so method and status colors stay readable in all eight.", themes),
+        setting_row(t, crate::i18n::tr("Language"), crate::i18n::tr("System uses your device language when available."),
+            iced::widget::pick_list(crate::i18n::Language::ALL, Some(state.language),
+                |lang| Message::Settings(SettingsMsg::LanguageChanged(lang)))
+                .text_size(TEXT_SM)
+                .padding([5, 10])
+                .style(crate::ui::styles::pick_list)),
+        Space::new().height(SPACE_XL),
+        section(t, crate::i18n::tr("Theme"), crate::i18n::tr("Each theme is a full token set, so method and status colors stay readable in all eight."), themes),
         Space::new().height(SPACE_2XL),
-        section(t, "Layout", "Where the response goes. Side by side is the default from 1280 px wide.", layouts),
+        section(t, crate::i18n::tr("Layout"), crate::i18n::tr("Where the response goes. Side by side is the default from 1280 px wide."), layouts),
         Space::new().height(SPACE_2XL),
         rule(t),
         Space::new().height(SPACE_XL),
-        setting_row(t, "Interface zoom", "Ctrl = and Ctrl − to change, Ctrl 0 to reset", zoom(state, t)),
+        setting_row(t, crate::i18n::tr("Interface zoom"), crate::i18n::tr("Ctrl = and Ctrl − to change, Ctrl 0 to reset"), zoom(state, t)),
     ]
     .into()
 }

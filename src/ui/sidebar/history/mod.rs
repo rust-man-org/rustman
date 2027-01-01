@@ -14,8 +14,8 @@ use crate::ui::icons;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{
     LINE_MD, LINE_SM, line,
-    CONTROL_SM, HAIRLINE, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
+    TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
 pub use model::{HistoryCache, split_url};
@@ -31,24 +31,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let clear = button(t, "Clear", Variant::Ghost, Size::Compact)
+    let clear = button(t, crate::i18n::tr("Clear"), Variant::Ghost, Size::Compact)
         .on_press_maybe((!state.history.is_empty()).then_some(Message::Sidebar(SidebarMsg::ClearHistory)));
-    container(
-        row![
-            text("History").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
-            Space::new().width(Length::Fill),
-            tooltip::tooltip(t, clear, "Delete all history entries", None),
-        ]
-        .align_y(Alignment::Center),
-    )
-    .height(TAB_STRIP_HEIGHT - HAIRLINE)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .align_y(Alignment::Center)
-    .into()
+    super::header(t, crate::i18n::tr("History"), tooltip::tooltip(t, clear, crate::i18n::tr("Delete all history entries"), None))
 }
 
 fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -116,12 +101,12 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
-    let new = button_with_icon(t, icons::file_plus(), "New request", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::file_plus(), crate::i18n::tr("New request"), Variant::Secondary, Size::Regular)
         .on_press(Message::Request(RequestMsg::NewTab));
     container(
         column![
-            text("No history yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Every request you send is listed here, newest first.")
+            text(crate::i18n::tr("No history yet")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(crate::i18n::tr("Every request you send is listed here, newest first."))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

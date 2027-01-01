@@ -28,12 +28,12 @@ pub fn layer<'a>(state: &'a AppState, panel: Element<'a, Message>) -> Element<'a
 }
 
 fn card<'a>(t: &'a Tokens, name: &'a str) -> Element<'a, Message> {
-    let label = text(format!("Deleted '{name}'"))
+    let label = text(crate::i18n::fill("Deleted '{name}'", &[("name", &name)]))
         .size(TEXT_SM)
         .color(t.text)
         .width(Length::Fill)
         .wrapping(iced_core::text::Wrapping::None);
-    let undo = button_on(t, Surface::Raised, "Undo", Variant::Ghost, Size::Compact)
+    let undo = button_on(t, Surface::Raised, crate::i18n::tr("Undo"), Variant::Ghost, Size::Compact)
         .on_press(Message::Sidebar(SidebarMsg::UndoDelete));
     container(row![container(label).width(Length::Fill).clip(true), undo].spacing(SPACE_MD).align_y(Alignment::Center))
         .width(Length::Fill)

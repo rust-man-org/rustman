@@ -30,11 +30,11 @@ pub fn bulk_panel<'a>(
 ) -> Element<'a, Message> {
     let toolbar = container(
         row![
-            text("Key: Value per line · prefix # to disable")
+            text(crate::i18n::tr("Key: Value per line · prefix # to disable"))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle()),
             Space::new().width(Length::Fill),
-            button(text("Done").size(TEXT_SM).color(Palette::accent()))
+            button(text(crate::i18n::tr("Done")).size(TEXT_SM).color(Palette::accent()))
                 .on_press(on_toggle)
                 .style(iced::widget::button::text)
                 .padding([4, 8]),

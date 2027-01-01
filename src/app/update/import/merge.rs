@@ -162,6 +162,7 @@ fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
             my_script.clone_into(their_script);
         }
     }
+    theirs.timeout_ms = theirs.timeout_ms.or(mine.timeout_ms);
     if theirs.cookies.is_empty() {
         theirs.cookies.clone_from(&mine.cookies);
     }

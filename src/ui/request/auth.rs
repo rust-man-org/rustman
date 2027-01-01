@@ -5,7 +5,7 @@ use iced::{
 
 use crate::{
     domain::request::AuthType,
-    message::{Message, RequestMsg},
+    message::{AuthEdit, Message, RequestMsg},
     state::tabs::RequestTabState,
     ui::{
         icons::{self, eye, eye_closed},
@@ -28,30 +28,30 @@ struct Choice {
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label)
+        f.write_str(crate::i18n::tr(self.label))
     }
 }
 
 const AUTH_TYPES: &[Choice] = &[
     Choice {
         id: "none",
-        label: "No Auth",
+        label: crate::i18n::key("No Auth"),
     },
     Choice {
         id: "bearer",
-        label: "Bearer Token",
+        label: crate::i18n::key("Bearer Token"),
     },
     Choice {
         id: "basic",
-        label: "Basic Auth",
+        label: crate::i18n::key("Basic Auth"),
     },
     Choice {
         id: "apikey",
-        label: "API Key",
+        label: crate::i18n::key("API Key"),
     },
     Choice {
         id: "jwt-user",
-        label: "JWT (HS256)",
+        label: crate::i18n::key("JWT (HS256)"),
     },
     Choice {
         id: "cookie",
@@ -62,11 +62,11 @@ const AUTH_TYPES: &[Choice] = &[
 const KEY_LOCATIONS: &[Choice] = &[
     Choice {
         id: "header",
-        label: "Header",
+        label: crate::i18n::key("Header"),
     },
     Choice {
         id: "query",
-        label: "Query Params",
+        label: crate::i18n::key("Query Params"),
     },
 ];
 
@@ -76,11 +76,11 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let type_picker = row![
-        field_label("Type"),
+        field_label(crate::i18n::tr("Type")),
         pick_list(
             AUTH_TYPES,
             choice(AUTH_TYPES, tab.auth_type.as_str()),
-            |c: Choice| Message::Request(RequestMsg::AuthTypeChanged(c.id.to_owned()))
+            |c: Choice| Message::Request(RequestMsg::Auth(AuthEdit::Type(c.id.to_owned())))
         )
         .text_size(TEXT_SM)
         .padding([5, 10])
@@ -92,37 +92,37 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     let fields: Element<Message> = match &tab.auth_type {
         AuthType::Bearer => column![
-            labeled_input("Token", "Paste a token", &tab.bearer_token, |s| {
-                Message::Request(RequestMsg::BearerTokenChanged(s))
+            labeled_input(crate::i18n::tr("Token"), crate::i18n::tr("Paste a token"), &tab.bearer_token, |s| {
+                Message::Request(RequestMsg::Auth(AuthEdit::BearerToken(s)))
             }),
-            hint("Sent as  Authorization: Bearer <token>"),
+            hint(crate::i18n::tr("Sent as  Authorization: Bearer <token>")),
         ]
         .spacing(6)
         .into(),
 
         AuthType::Basic => {
             let (eye_icon, eye_tip) = if tab.show_basic_pass {
-                (eye_closed(), "Hide password")
+                (eye_closed(), crate::i18n::tr("Hide password"))
             } else {
-                (eye(), "Show password")
+                (eye(), crate::i18n::tr("Show password"))
             };
 
             column![
-                labeled_input("Username", "Username", &tab.basic_user, |s| {
-                    Message::Request(RequestMsg::BasicUserChanged(s))
+                labeled_input(crate::i18n::tr("Username"), crate::i18n::tr("Username"), &tab.basic_user, |s| {
+                    Message::Request(RequestMsg::Auth(AuthEdit::BasicUser(s)))
                 }),
                 row![
                     labeled_input_secure(
-                        "Password",
-                        "Password",
+                        crate::i18n::tr("Password"),
+                        crate::i18n::tr("Password"),
                         &tab.basic_pass,
                         !tab.show_basic_pass,
-                        |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
+                        |s| { Message::Request(RequestMsg::Auth(AuthEdit::BasicPass(s))) }
                     ),
                     tip(
                         button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
                             .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleBasicPassVisibility)
+                                Message::Request(RequestMsg::Auth(AuthEdit::PassVisibilityToggled))
                             ))
                             .style(styles::ghost_button)
                             .padding(6),
@@ -131,27 +131,27 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                hint("Sent as  Authorization: Basic base64(username:password)"),
+                hint(crate::i18n::tr("Sent as  Authorization: Basic base64(username:password)")),
             ]
             .spacing(6)
             .into()
         }
 
         AuthType::ApiKey => column![
-            labeled_input("Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
-                Message::Request(RequestMsg::ApiKeyNameChanged(s))
+            labeled_input(crate::i18n::tr("Key"), crate::i18n::tr("e.g. X-API-Key"), &tab.api_key_name, |s| {
+                Message::Request(RequestMsg::Auth(AuthEdit::ApiKeyName(s)))
             }),
-            labeled_input("Value", "Paste the key", &tab.api_key_value, |s| {
-                Message::Request(RequestMsg::ApiKeyValueChanged(s))
+            labeled_input(crate::i18n::tr("Value"), crate::i18n::tr("Paste the key"), &tab.api_key_value, |s| {
+                Message::Request(RequestMsg::Auth(AuthEdit::ApiKeyValue(s)))
             }),
             row![
-                field_label("Add to"),
+                field_label(crate::i18n::tr("Add to")),
                 pick_list(
                     KEY_LOCATIONS,
                     choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
-                    |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
+                    |c: Choice| Message::Request(RequestMsg::Auth(AuthEdit::ApiKeyLocation(
                         c.id.to_owned()
-                    ))
+                    )))
                 )
                 .text_size(TEXT_SM)
                 .padding([5, 10])
@@ -169,24 +169,24 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 "Cookie",
                 "name=value; other=value",
                 &tab.cookie_string,
-                |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
+                |s| { Message::Request(RequestMsg::Auth(AuthEdit::Cookies(s))) }
             ),
-            hint("Sent as the Cookie header on every request from this tab"),
+            hint(crate::i18n::tr("Sent as the Cookie header on every request from this tab")),
         ]
         .spacing(6)
         .into(),
 
         AuthType::JwtUser => column![
-            labeled_input("Subject", "sub claim, e.g. user-42", &tab.jwt_subject, |s| {
-                Message::Request(RequestMsg::JwtSubjectChanged(s))
+            labeled_input(crate::i18n::tr("Subject"), crate::i18n::tr("sub claim, e.g. user-42"), &tab.jwt_subject, |s| {
+                Message::Request(RequestMsg::Auth(AuthEdit::JwtSubject(s)))
             }),
-            labeled_input("Secret", "HMAC signing secret", &tab.jwt_secret, |s| {
-                Message::Request(RequestMsg::JwtSecretChanged(s))
+            labeled_input(crate::i18n::tr("Secret"), crate::i18n::tr("HMAC signing secret"), &tab.jwt_secret, |s| {
+                Message::Request(RequestMsg::Auth(AuthEdit::JwtSecret(s)))
             }),
             row![
-                field_label("Algorithm"),
+                field_label(crate::i18n::tr("Algorithm")),
                 pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
-                    Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
+                    Message::Request(RequestMsg::Auth(AuthEdit::JwtAlgo(s.to_owned())))
                 })
                 .text_size(TEXT_SM)
                 .padding([5, 10])
@@ -195,7 +195,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            hint("A fresh token is signed for every request (exp = now + 1h)"),
+            hint(crate::i18n::tr("A fresh token is signed for every request (exp = now + 1h)")),
         ]
         .spacing(6)
         .into(),
@@ -214,10 +214,10 @@ fn no_auth() -> Element<'static, Message> {
         column![
             icons::lock().size(20).color(Palette::text_subtle()),
             Space::new().height(crate::ui::theme::SPACE_XS),
-            text("This request does not use authorization")
+            text(crate::i18n::tr("This request does not use authorization"))
                 .size(TEXT_MD)
                 .color(Palette::text_muted()),
-            text("Pick a type above to add a bearer token, basic auth, an API key, a signed JWT or a cookie.")
+            text(crate::i18n::tr("Pick a type above to add a bearer token, basic auth, an API key, a signed JWT or a cookie."))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle())
                 .align_x(Alignment::Center),

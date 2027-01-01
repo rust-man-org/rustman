@@ -20,22 +20,22 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             vec![
                 toggle(
-                    "Send HTTP/1.1 only",
-                    "Try this first. Some servers close the connection when offered HTTP/2 instead of declining it.",
+                    crate::i18n::tr("Send HTTP/1.1 only"),
+                    crate::i18n::tr("Try this first. Some servers close the connection when offered HTTP/2 instead of declining it."),
                     tls.http1_only,
                     TlsOption::Http1Only,
                 ),
                 toggle(
-                    "Ignore certificate errors",
-                    "Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on.",
+                    crate::i18n::tr("Ignore certificate errors"),
+                    crate::i18n::tr("Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on."),
                     tls.accept_invalid_certs,
                     TlsOption::AcceptInvalidCerts,
                 ),
-                toggle("Force TLS 1.2", "Pin the handshake to TLS 1.2, for servers that fail on 1.3.", tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
-                toggle("Force TLS 1.3", "Pin the handshake to TLS 1.3.", tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
+                toggle(crate::i18n::tr("Force TLS 1.2"), crate::i18n::tr("Pin the handshake to TLS 1.2, for servers that fail on 1.3."), tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
+                toggle(crate::i18n::tr("Force TLS 1.3"), crate::i18n::tr("Pin the handshake to TLS 1.3."), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
             ],
         ),
-        text("Changes apply to the next request; open connections are dropped.").size(TEXT_SM).color(t.on_raised.text_muted),
+        text(crate::i18n::tr("Changes apply to the next request; open connections are dropped.")).size(TEXT_SM).color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XL)
     .into()
@@ -50,7 +50,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     }
     let content = row![
         icons::shield_alert().size(TEXT_SM).color(t.status.error),
-        text("TLS checks off").size(TEXT_CAPTION).color(t.text),
+        text(crate::i18n::tr("TLS checks off")).size(TEXT_CAPTION).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -67,7 +67,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
             },
             ..Default::default()
         });
-    let tip = "Certificates aren't checked on any request. Click to change it in Network & TLS.";
+    let tip = crate::i18n::tr("Certificates aren't checked on any request. Click to change it in Network & TLS.");
     Some(container(tooltip(t, pill, tip, None)).padding(Padding { left: SPACE_XS, ..Padding::ZERO }).into())
 }
 

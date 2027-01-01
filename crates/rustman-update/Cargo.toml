@@ -3,6 +3,7 @@ name = "rustman-update"
 description = "Rustman's self-update from GitHub releases"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true

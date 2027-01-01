@@ -29,21 +29,21 @@ pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
     let chip = |label, detail, hint, action, failed| Some(Chip { label, detail, hint, action, failed });
     match update {
         UpdateState::Available(info) => chip(
-            "Update available",
+            crate::i18n::tr("Update available"),
             Some(info.version.as_str()),
-            Some("Download and install it"),
+            Some(crate::i18n::tr("Download and install it")),
             Some(UpdateMsg::Install),
             false,
         ),
-        UpdateState::Installing => chip("Downloading update…", None, None, None, false),
+        UpdateState::Installing => chip(crate::i18n::tr("Downloading update…"), None, None, None, false),
         UpdateState::Ready(version) => chip(
-            "Restart to update",
+            crate::i18n::tr("Restart to update"),
             Some(version.as_str()),
             None,
             Some(UpdateMsg::Restart),
             false,
         ),
-        UpdateState::Failed(err) => chip("Update failed", None, Some(err.as_str()), Some(UpdateMsg::Dismiss), true),
+        UpdateState::Failed(err) => chip(crate::i18n::tr("Update failed"), None, Some(err.as_str()), Some(UpdateMsg::Dismiss), true),
         UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
     }
 }

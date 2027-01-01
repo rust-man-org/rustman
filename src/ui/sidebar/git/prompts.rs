@@ -35,27 +35,24 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
             ]
             .spacing(SPACE_XS);
             let mut actions = row![
-                button(t, "Initialize", Variant::Primary, Size::Compact)
+                button(t, crate::i18n::tr("Initialize"), Variant::Primary, Size::Compact)
                     .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmInit))),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
+                button(t, crate::i18n::tr("Cancel"), Variant::Ghost, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
             ]
             .spacing(SPACE_XS);
             if let Some(root) = enclosing {
                 body = body.push(
-                    text(format!(
-                        "It is inside the repository at {}.",
-                        root.display()
-                    ))
+                    text(crate::i18n::fill("It is inside the repository at {path}.", &[("path", &root.display())]))
                     .size(TEXT_SM)
                     .color(t.text_muted),
                 );
                 actions = actions.push(
-                    button(t, "Open that repository", Variant::Secondary, Size::Compact)
+                    button(t, crate::i18n::tr("Open that repository"), Variant::Secondary, Size::Compact)
                         .on_press(Message::Git(GitMsg::FolderPicked(Some(root.clone())))),
                 );
             }
-            card(t, "Initialize a Git repository here?", body, actions)
+            card(t, crate::i18n::tr("Initialize a Git repository here?"), body, actions)
         }
         Some(GitPrompt::Switch { branch, changes, .. }) => {
             let names: Vec<String> = changes
@@ -71,14 +68,14 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                     .color(t.text_muted)
             ];
             let actions = row![
-                button(t, "Commit first", Variant::Primary, Size::Compact)
+                button(t, crate::i18n::tr("Commit first"), Variant::Primary, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
-                button(t, "Discard changes", Variant::Secondary, Size::Compact).on_press_maybe(
+                button(t, crate::i18n::tr("Discard changes"), Variant::Secondary, Size::Compact).on_press_maybe(
                     (!busy).then_some(Message::Git(GitMsg::DiscardAndSwitch(branch.clone())))
                 ),
             ]
             .spacing(SPACE_XS);
-            card(t, "Uncommitted changes", body, actions)
+            card(t, crate::i18n::tr("Uncommitted changes"), body, actions)
         }
         Some(GitPrompt::RemoveRepo {
             id,
@@ -93,21 +90,22 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                     })
                 })
             };
-            let note = format!(
-                "Its folder and history stay on disk. {collections} collection(s) from {name} are in your workspace: keep them outside git, or remove them too?"
+            let note = crate::i18n::fill(
+                "Its folder and history stay on disk. Collections from {name} in your workspace: {n}. Keep them outside git, or remove them too?",
+                &[("name", name), ("n", collections)],
             );
             let actions = row![
-                button(t, "Keep collections", Variant::Primary, Size::Compact)
+                button(t, crate::i18n::tr("Keep collections"), Variant::Primary, Size::Compact)
                     .on_press_maybe(confirm(true)),
-                button(t, "Remove them too", Variant::Secondary, Size::Compact)
+                button(t, crate::i18n::tr("Remove them too"), Variant::Secondary, Size::Compact)
                     .on_press_maybe(confirm(false)),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
+                button(t, crate::i18n::tr("Cancel"), Variant::Ghost, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
             ]
             .spacing(SPACE_XS);
             card(
                 t,
-                "Remove this repository from Rustman?",
+                crate::i18n::tr("Remove this repository from Rustman?"),
                 text(note).size(TEXT_SM).color(t.text_muted),
                 actions,
             )
@@ -118,10 +116,11 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
 /// What initialising will do to a folder holding `entries` entries.
 fn init_note(entries: usize) -> String {
     match entries {
-        0 => "The folder is empty. Rustman adds a .git folder and one file per collection."
+        0 => crate::i18n::tr("The folder is empty. Rustman adds a .git folder and one file per collection.")
             .to_owned(),
-        n => format!(
-            "The folder is not empty: it holds {n} item(s). Rustman adds a .git folder and one file per collection next to them, and never changes files it didn't write."
+        n => crate::i18n::fill(
+            "The folder is not empty. Items in it: {n}. Rustman adds a .git folder and one file per collection next to them, and never changes files it didn't write.",
+            &[("n", &n)],
         ),
     }
 }
@@ -130,10 +129,11 @@ fn switch_note(branch: &str, count: usize, names: &[String]) -> String {
     let more = count.saturating_sub(names.len());
     let listed = match more {
         0 => names.join(", "),
-        n => format!("{} and {n} more", names.join(", ")),
+        n => crate::i18n::fill("{names} and {n} more", &[("names", &names.join(", ")), ("n", &n)]),
     };
-    format!(
-        "Switching to {branch} would overwrite {count} uncommitted change(s): {listed}. Commit them first, or discard them and switch."
+    crate::i18n::fill(
+        "Switching to {branch} would overwrite {n} uncommitted change(s): {names}. Commit them first, or discard them and switch.",
+        &[("branch", &branch), ("n", &count), ("names", &listed)],
     )
 }
 
@@ -147,17 +147,14 @@ pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<
         .filter_map(|id| state.tabs.tabs.iter().find(|tab| &tab.id == id));
     let mut list = column![].spacing(SPACE_MD);
     for tab in tabs {
-        let note = format!(
-            "“{}” has unsaved edits, and git brought in a newer version.",
-            tab.title
-        );
+        let note = crate::i18n::fill("“{name}” has unsaved edits, and git brought in a newer version.", &[("name", &tab.title)]);
         list = list.push(
             column![
                 text(note).size(TEXT_SM).color(t.text_muted),
                 row![
-                    button(t, "Reload", Variant::Secondary, Size::Compact)
+                    button(t, crate::i18n::tr("Reload"), Variant::Secondary, Size::Compact)
                         .on_press(Message::Git(GitMsg::ReloadTab(tab.id.clone()))),
-                    button(t, "Keep mine", Variant::Ghost, Size::Compact)
+                    button(t, crate::i18n::tr("Keep mine"), Variant::Ghost, Size::Compact)
                         .on_press(Message::Git(GitMsg::KeepMine(tab.id.clone()))),
                 ]
                 .spacing(SPACE_XS),
@@ -168,7 +165,7 @@ pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<
     if state.git.changed_upstream.is_empty() {
         return Space::new().into();
     }
-    card(t, "Changed in git", list, Space::new())
+    card(t, crate::i18n::tr("Changed in git"), list, Space::new())
 }
 
 pub fn warnings<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -227,7 +224,7 @@ mod tests {
         assert!(init_note(0).starts_with("The folder is empty"));
         let note = init_note(12);
         assert!(
-            note.contains("not empty") && note.contains("12 item(s)"),
+            note.contains("not empty") && note.contains("Items in it: 12"),
             "{note}"
         );
     }

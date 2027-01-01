@@ -29,6 +29,10 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     let dirty = marks_session_dirty(&message);
     let before = (state.tabs.active, state.tabs.tabs.len());
     let task = dispatch(state, message);
+    #[cfg(feature = "mcp")]
+    if state.chrome.agent.as_ref().is_some_and(|s| !super::mcp::available(state, &s.scope)) {
+        super::mcp::stop(state);
+    }
     crate::ui::layout::sync_strip_labels(&mut state.tabs);
     let task = if before == (state.tabs.active, state.tabs.tabs.len()) {
         task
@@ -52,7 +56,15 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 /// Expanded editors DO dirty on content edits (their write-back mutates the
 /// snapshot); navigation/selection/search inside them does not.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
-    if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
+    #[cfg(feature = "mcp")]
+    if matches!(message,
+        Message::App(crate::message::AppMsg::Agent(_) | crate::message::AppMsg::AgentDecision(..) | crate::message::AppMsg::AgentState(..))
+        | Message::Settings(crate::message::SettingsMsg::PairAgent(_) | crate::message::SettingsMsg::CopyPairCode | crate::message::SettingsMsg::DisconnectAgent)
+    ) {
+        // Only accepted draft changes mark the session dirty.
+        return false;
+    }
+    if let Message::Request(crate::message::RequestMsg::Form(crate::message::FormMsg::ValueEdited(_, editor_msg))) = message {
         return crate::state::tabs::editor_message_edits_content(editor_msg);
     }
     // The code editors publish a message for every pointer move over them
@@ -112,14 +124,14 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         // nothing either — the old URL is kept. The import dialog chrome is
         // likewise UI-only until a parse lands.
         | Message::Request(
-            crate::message::RequestMsg::FormValueExpandToggled(_)
-                | crate::message::RequestMsg::FormValuePagePrev(_)
-                | crate::message::RequestMsg::FormValuePageNext(_)
-                | crate::message::RequestMsg::OversizedUrlRejected(_)
-                | crate::message::RequestMsg::OpenImportDialog
-                | crate::message::RequestMsg::CloseImportDialog
-                | crate::message::RequestMsg::ImportFromClipboard
-                | crate::message::RequestMsg::ImportFromFile
+            crate::message::RequestMsg::Form(crate::message::FormMsg::ExpandToggled(_))
+                | crate::message::RequestMsg::Form(crate::message::FormMsg::PagePrev(_))
+                | crate::message::RequestMsg::Form(crate::message::FormMsg::PageNext(_))
+                | crate::message::RequestMsg::Command(crate::message::CommandMsg::TooLargeForUrl(_))
+                | crate::message::RequestMsg::Command(crate::message::CommandMsg::OpenDialog)
+                | crate::message::RequestMsg::Command(crate::message::CommandMsg::CloseDialog)
+                | crate::message::RequestMsg::Command(crate::message::CommandMsg::FromClipboard)
+                | crate::message::RequestMsg::Command(crate::message::CommandMsg::FromFile)
         )
         | Message::Import(crate::message::ImportMsg::Url(
             crate::message::UrlMsg::UrlChanged(_)
@@ -212,7 +224,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
 /// The code editors (request body, response viewer) handle Shift+click
 /// themselves in the iced-code-editor fork.
 fn shift_click_extends_selection(modifiers: iced::keyboard::Modifiers, message: Message) -> Message {
-    use crate::message::{RequestMsg, ResponseMsg, SettingsMsg};
+    use crate::message::{RequestMsg, ResponseMsg, RowEdit, Rows, SettingsMsg};
     use iced::widget::text_editor::Action;
 
     if !modifiers.shift() {
@@ -226,11 +238,11 @@ fn shift_click_extends_selection(modifiers: iced::keyboard::Modifiers, message: 
         Message::Request(RequestMsg::UrlEdited(a)) => {
             Message::Request(RequestMsg::UrlEdited(extend(a)))
         }
-        Message::Request(RequestMsg::HeadersBulkEdited(a)) => {
-            Message::Request(RequestMsg::HeadersBulkEdited(extend(a)))
+        Message::Request(RequestMsg::Row(Rows::Headers, RowEdit::BulkEdited(a))) => {
+            Message::Request(RequestMsg::Row(Rows::Headers, RowEdit::BulkEdited(extend(a))))
         }
-        Message::Request(RequestMsg::ParamsBulkEdited(a)) => {
-            Message::Request(RequestMsg::ParamsBulkEdited(extend(a)))
+        Message::Request(RequestMsg::Row(Rows::Params, RowEdit::BulkEdited(a))) => {
+            Message::Request(RequestMsg::Row(Rows::Params, RowEdit::BulkEdited(extend(a))))
         }
         Message::Response(ResponseMsg::ConsoleEdited(a)) => {
             Message::Response(ResponseMsg::ConsoleEdited(extend(a)))
@@ -268,6 +280,7 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
 #[cfg(test)]
 mod dirty_tests {
     use super::*;
+    use crate::message::FormMsg;
     use crate::message::RequestMsg;
 
     #[test]
@@ -275,16 +288,16 @@ mod dirty_tests {
         use iced_code_editor::Message as EditorMessage;
 
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueExpandToggled("f".into())
+            RequestMsg::Form(FormMsg::ExpandToggled("f".into()))
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValuePageNext("f".into())
+            RequestMsg::Form(FormMsg::PageNext("f".into()))
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited("f".into(), EditorMessage::SelectAll)
+            RequestMsg::Form(FormMsg::ValueEdited("f".into(), EditorMessage::SelectAll))
         )));
         assert!(marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited("f".into(), EditorMessage::CharacterInput('x'))
+            RequestMsg::Form(FormMsg::ValueEdited("f".into(), EditorMessage::CharacterInput('x')))
         )));
         assert!(marks_session_dirty(&Message::Request(
             RequestMsg::UrlChanged("https://x.test".to_owned())

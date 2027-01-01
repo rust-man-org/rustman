@@ -57,7 +57,7 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
@@ -93,7 +93,7 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
@@ -105,6 +105,29 @@ jobs:
       - name: Test (no default features)
         run: cargo test --workspace --all-targets --no-default-features
 
+  # Agent access uses a Unix socket on macOS and a named pipe on Windows, which
+  # the Linux tests can't cover.
+  mcp:
+    name: Agent access · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.101.0
+
+      - name: Cache build artefacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test pairing
+        run: cargo test -p rustman-mcp
+      - name: Test rustman mcp
+        run: cargo test --test mcp
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -114,7 +137,7 @@ jobs:
       # cleanup lands.
       LIB_CRATES: >-
         -p rustman-cli -p rustman-core -p rustman-formats -p rustman-git
-        -p rustman-http -p rustman-script -p rustman-store -p rustman-testkit
+        -p rustman-http -p rustman-mcp -p rustman-script -p rustman-store -p rustman-testkit
         -p rustman-update
     steps:
       - uses: actions/checkout@v4
@@ -127,7 +150,7 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
 

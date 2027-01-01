@@ -24,7 +24,7 @@ impl Sent {
         Sent {
             started,
             request_line: format!("{} {resolved_url}", method.as_str()),
-            waiting: format!("Waiting for {host}"),
+            waiting: crate::i18n::fill("Waiting for {host}", &[("host", &host)]),
             host,
         }
     }
@@ -55,9 +55,12 @@ pub struct Redirects {
 
 impl Redirects {
     fn of(hops: &[Redirect]) -> Option<Self> {
-        let s = if hops.len() == 1 { "" } else { "s" };
         (!hops.is_empty()).then(|| Redirects {
-            label: format!("↪ {} redirect{s}", hops.len()),
+            label: if hops.len() == 1 {
+                crate::i18n::tr("↪ 1 redirect").to_owned()
+            } else {
+                crate::i18n::fill("↪ {n} redirects", &[("n", &hops.len())])
+            },
             hops: hops.iter().map(|h| format!("{} → {}", h.status, h.to)).collect::<Vec<_>>().join("\n"),
         })
     }
@@ -94,10 +97,9 @@ impl ResponseView {
 fn wire_size_tip(resp: &HttpResponse) -> Option<String> {
     let wire = usize::try_from(resp.wire_size?).ok()?;
     (wire != resp.body_size).then(|| {
-        format!(
-            "{} · {} on the wire",
-            rustman_core::text::human_size(resp.body_size),
-            rustman_core::text::human_size(wire)
+        crate::i18n::fill(
+            "{size} · {wire} on the wire",
+            &[("size", &rustman_core::text::human_size(resp.body_size)), ("wire", &rustman_core::text::human_size(wire))],
         )
     })
 }
@@ -136,13 +138,13 @@ impl FailureKind {
     /// The status-bar label for this failure.
     pub fn reason(self) -> &'static str {
         match self {
-            FailureKind::Refused => "Connection refused",
-            FailureKind::Dns => "DNS lookup failed",
-            FailureKind::Tls => "TLS handshake failed",
-            FailureKind::Timeout => "Timed out",
-            FailureKind::Connect => "Connection failed",
-            FailureKind::Script => "Script error",
-            FailureKind::Other => "Request failed",
+            FailureKind::Refused => crate::i18n::tr("Connection refused"),
+            FailureKind::Dns => crate::i18n::tr("DNS lookup failed"),
+            FailureKind::Tls => crate::i18n::tr("TLS handshake failed"),
+            FailureKind::Timeout => crate::i18n::tr("Timed out"),
+            FailureKind::Connect => crate::i18n::tr("Connection failed"),
+            FailureKind::Script => crate::i18n::tr("Script error"),
+            FailureKind::Other => crate::i18n::tr("Request failed"),
         }
     }
 }
@@ -163,7 +165,7 @@ pub struct Failure {
 impl Failure {
     pub fn new(raw: &str, sent: Option<&Sent>, elapsed: Duration, timeout_ms: u64) -> Self {
         let kind = classify(raw);
-        let host = sent.map_or("the server", |s| s.host.as_str());
+        let host = sent.map_or(crate::i18n::tr("the server"), |s| s.host.as_str());
         let (title, hint) = describe(kind, host, timeout_ms);
         Failure {
             kind,
@@ -179,37 +181,41 @@ impl Failure {
 fn describe(kind: FailureKind, host: &str, timeout_ms: u64) -> (String, String) {
     match kind {
         FailureKind::Refused => (
-            format!("Couldn't connect to {host}"),
-            format!(
-                "Nothing is accepting connections on {}. Check that the server is running and that the host and port are right.",
-                port_phrase(host)
+            crate::i18n::fill("Couldn't connect to {host}", &[("host", &host)]),
+            crate::i18n::fill(
+                "Nothing is accepting connections on {address}. Check that the server is running and that the host and port are right.",
+                &[("address", &port_phrase(host))],
             ),
         ),
         FailureKind::Dns => (
-            format!("DNS lookup failed for {}", host_name(host)),
-            "The name didn't resolve. Check the spelling, or your network and DNS settings.".to_owned(),
+            crate::i18n::fill("DNS lookup failed for {host}", &[("host", &host_name(host))]),
+            crate::i18n::tr("The name didn't resolve. Check the spelling, or your network and DNS settings.").to_owned(),
         ),
         FailureKind::Tls => (
-            "TLS handshake failed".to_owned(),
-            format!(
-                "{host} didn't present a certificate this machine trusts. For a self-signed server, allow invalid certificates in Settings."
+            crate::i18n::tr("TLS handshake failed").to_owned(),
+            crate::i18n::fill(
+                "{host} didn't present a certificate this machine trusts. For a self-signed server, allow invalid certificates in Settings.",
+                &[("host", &host)],
             ),
         ),
         FailureKind::Timeout => (
-            format!("Timed out after {}", whole_seconds(timeout_ms)),
-            format!("{host} didn't answer in time. Check that it's reachable, or raise the timeout in Settings."),
+            crate::i18n::fill("Timed out after {time}", &[("time", &whole_seconds(timeout_ms))]),
+            crate::i18n::fill(
+                "{host} didn't answer in time. Check that it's reachable, or raise the timeout in the request's Settings tab.",
+                &[("host", &host)],
+            ),
         ),
         FailureKind::Connect => (
-            format!("Couldn't connect to {host}"),
-            "The connection dropped before a response arrived. Check the host and port, and any proxy or VPN.".to_owned(),
+            crate::i18n::fill("Couldn't connect to {host}", &[("host", &host)]),
+            crate::i18n::tr("The connection dropped before a response arrived. Check the host and port, and any proxy or VPN.").to_owned(),
         ),
         FailureKind::Script => (
-            "The pre-request script failed".to_owned(),
-            "Nothing was sent. Fix the script and send again.".to_owned(),
+            crate::i18n::tr("The pre-request script failed").to_owned(),
+            crate::i18n::tr("Nothing was sent. Fix the script and send again.").to_owned(),
         ),
         FailureKind::Other => (
-            "The request failed".to_owned(),
-            "No response arrived. The details below have the underlying error.".to_owned(),
+            crate::i18n::tr("The request failed").to_owned(),
+            crate::i18n::tr("No response arrived. The details below have the underlying error.").to_owned(),
         ),
     }
 }
@@ -276,7 +282,7 @@ fn host_name(authority: &str) -> &str {
 
 fn port_phrase(authority: &str) -> String {
     match authority.rsplit_once(':') {
-        Some((_, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => format!("port {port}"),
+        Some((_, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => crate::i18n::fill("port {port}", &[("port", &port)]),
         _ => authority.to_owned(),
     }
 }

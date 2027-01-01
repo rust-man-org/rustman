@@ -22,7 +22,7 @@ pub fn percent_encode(s: &str) -> String {
 /// a URL rebuilt from the params table stays readable. Control characters
 /// are encoded too: a URL parser drops tabs and newlines, and trims others
 /// from the ends.
-pub(crate) fn encode_query_component(s: &str) -> String {
+pub fn encode_query_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match u8::try_from(c) {
@@ -41,7 +41,7 @@ fn push_escape(out: &mut String, b: u8) {
 
 /// `s` with `+` and `%XX` escapes decoded. A malformed escape, or one that
 /// isn't part of a UTF-8 character, stays as written.
-pub(crate) fn decode_query_component(s: &str) -> String {
+pub fn decode_query_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find(['%', '+']) {

@@ -1,6 +1,6 @@
 use iced::Element;
 
-use crate::message::{FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg};
+use crate::message::{CommandMsg, FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg};
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
@@ -18,7 +18,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     let id = row.id.clone();
     let mut entries: Vec<Entry<'static, Message>> = Vec::new();
     let delete = |msg: SidebarMsg| -> Entry<'static, Message> {
-        Item::new("Delete", side(msg))
+        Item::new(crate::i18n::tr("Delete"), side(msg))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into()
@@ -40,7 +40,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             }
             if parent_is_collection {
                 entries.push(
-                    Item::new("Export…", Message::Import(ImportMsg::OpenExportDialog(id.clone())))
+                    Item::new(crate::i18n::tr("Export…"), Message::Import(ImportMsg::OpenExportDialog(id.clone())))
                         .icon(icons::export())
                         .into(),
                 );
@@ -55,7 +55,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Request { collection_id, .. } => {
             entries.push(
                 Item::new(
-                    "Duplicate",
+                    crate::i18n::tr("Duplicate"),
                     side(SidebarMsg::CloneRequest {
                         id: id.clone(),
                         collection_id: collection_id.clone(),
@@ -82,31 +82,31 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
     let entries = vec![
-        Item::new("New request", Message::Request(RequestMsg::NewTab))
+        Item::new(crate::i18n::tr("New request"), Message::Request(RequestMsg::NewTab))
             .icon(icons::file_plus())
             .shortcut(shortcut("T"))
             .into(),
-        Item::new("New collection", Message::Sidebar(SidebarMsg::NewCollection))
+        Item::new(crate::i18n::tr("New collection"), Message::Sidebar(SidebarMsg::NewCollection))
             .icon(icons::folder_plus())
             .into(),
-        Item::new("New folder", Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
+        Item::new(crate::i18n::tr("New folder"), Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
             .icon(icons::folder())
             .into(),
         Entry::Separator,
         Item::new(
-            "Import cURL / Postman / OpenAPI…",
-            Message::Request(RequestMsg::OpenImportDialog),
+            crate::i18n::tr("Import cURL / Postman / OpenAPI…"),
+            Message::Request(RequestMsg::Command(CommandMsg::OpenDialog)),
         )
         .icon(icons::import())
         .shortcut(shortcut("I"))
         .into(),
         Item::new(
-            "Import Bruno folder…",
+            crate::i18n::tr("Import Bruno folder…"),
             Message::Import(ImportMsg::ImportCollectionFolder),
         )
         .icon(icons::folder())
         .into(),
-        Item::new("Export…", Message::Import(ImportMsg::ExportAllCollections))
+        Item::new(crate::i18n::tr("Export…"), Message::Import(ImportMsg::ExportAllCollections))
             .icon(icons::export())
             .into(),
     ];
@@ -115,7 +115,7 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
 
 fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New request",
+        crate::i18n::tr("New request"),
         Message::Sidebar(SidebarMsg::NewRequestIn {
             parent_id,
             parent_is_collection,
@@ -127,7 +127,7 @@ fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, 
 
 fn new_folder(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New folder",
+        crate::i18n::tr("New folder"),
         Message::Sidebar(SidebarMsg::NewGroupIn {
             parent_id,
             parent_is_collection,
@@ -144,13 +144,13 @@ pub fn refresh_message(collection_id: String) -> Message {
 }
 
 fn refresh(collection_id: String) -> Entry<'static, Message> {
-    Item::new("Refresh from source", refresh_message(collection_id))
+    Item::new(crate::i18n::tr("Refresh from source"), refresh_message(collection_id))
         .icon(icons::refresh())
         .into()
 }
 
 fn rename(target: RenameTarget) -> Entry<'static, Message> {
-    Item::new("Rename", Message::Sidebar(SidebarMsg::RenameStarted(target)))
+    Item::new(crate::i18n::tr("Rename"), Message::Sidebar(SidebarMsg::RenameStarted(target)))
         .icon(icons::edit())
         .into()
 }

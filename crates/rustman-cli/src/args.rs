@@ -15,7 +15,8 @@ Options:
   --request <NAME>   Send only the requests with this name or id
   --env <NAME>       Expand {{variables}} from this saved environment (name or id)
   --var <KEY=VALUE>  Set a variable, over --env; repeatable
-  --timeout <MS>     Timeout per request, in milliseconds [default: 30000]
+  --timeout <MS>     Timeout per request, in milliseconds, over the requests'
+                     own [default: each request's own, else 30000]
   --insecure         Accept invalid TLS certificates
   --no-scripts       Don't run pre-request and test scripts
   --json             Print the results as JSON
@@ -41,7 +42,8 @@ pub(crate) struct RunOptions {
     pub(crate) request: Option<String>,
     pub(crate) env: Option<String>,
     pub(crate) vars: Vec<(String, String)>,
-    pub(crate) timeout: Duration,
+    /// Over every request's own; `None` leaves those in place.
+    pub(crate) timeout: Option<Duration>,
     pub(crate) insecure: bool,
     pub(crate) scripts: bool,
     pub(crate) json: bool,
@@ -76,7 +78,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         request: None,
         env: None,
         vars: Vec::new(),
-        timeout: Duration::from_secs(30),
+        timeout: None,
         insecure: false,
         scripts: true,
         json: false,
@@ -110,7 +112,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
                 let ms: u64 = ms
                     .parse()
                     .map_err(|_| format!("--timeout takes milliseconds, not '{ms}'"))?;
-                options.timeout = Duration::from_millis(ms);
+                options.timeout = Some(Duration::from_millis(ms));
             }
             "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
             "--insecure" => options.insecure = true,
@@ -167,7 +169,8 @@ mod tests {
                 ("token".into(), "a=b".into())
             ]
         );
-        assert_eq!(options.timeout, Duration::from_millis(1500));
+        assert_eq!(options.timeout, Some(Duration::from_millis(1500)));
+        assert_eq!(run(&["api.json"]).unwrap().timeout, None);
         assert_eq!(options.request.as_deref(), Some("List"));
         assert!(options.insecure && options.json && !options.scripts);
         assert_eq!(options.data_dir, Some(PathBuf::from("/tmp/rm")));

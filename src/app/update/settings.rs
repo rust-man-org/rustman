@@ -10,16 +10,30 @@ const MAX_ZOOM: f64 = 2.0;
 pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
     match msg {
         SettingsMsg::PageSelected(page) => state.settings_page = Some(page),
+        #[cfg(feature = "mcp")]
+        SettingsMsg::PairAgent(id) => crate::app::mcp::arm(state, id),
+        #[cfg(feature = "mcp")]
+        SettingsMsg::DisconnectAgent => crate::app::mcp::stop(state),
+        #[cfg(feature = "mcp")]
+        SettingsMsg::CopyPairCode => {
+            if let Some(session) = &state.chrome.agent && !state.chrome.agent_ready {
+                state.settings_page = None;
+                return iced::clipboard::write(session.pair.code());
+            }
+        }
         SettingsMsg::Closed => state.settings_page = None,
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
-            for tab in &mut state.tabs.tabs {
-                tab.sync_editor_themes();
-            }
+            sync_editors(state);
         }
         SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
         SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
+        SettingsMsg::LanguageChanged(language) => {
+            state.language = language;
+            crate::i18n::select(language);
+            sync_editors(state);
+        }
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);
             state.default_timeout_text = v;
@@ -40,6 +54,12 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
     }
     Task::none()
+}
+
+fn sync_editors(state: &mut AppState) {
+    for tab in &mut state.tabs.tabs {
+        tab.sync_editor_looks();
+    }
 }
 
 fn toggle_tls(state: &mut AppState, option: TlsOption) {

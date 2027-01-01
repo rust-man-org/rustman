@@ -129,10 +129,11 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
             .ok()
     });
 
-    // The theme must be live before any editor is built below: editors take
-    // their colors at construction. `restore_settings` applies the rest.
+    // Live before any editor is built below: editors take their colors and
+    // language at construction. `restore_settings` applies the rest.
     if let Some(sess) = &session {
         crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
+        crate::i18n::select(sess.language);
     }
     let mut tabs = None;
     if let Some(sess) = session.as_mut() {
@@ -216,6 +217,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         #[cfg(feature = "self-update")]
         auto_check_updates: false,
         default_timeout_text: "30000".to_owned(),
+        language: Default::default(),
         default_timeout_ms: 30_000,
         global_pre_request_editor: iced::widget::text_editor::Content::new(),
         global_test_editor: iced::widget::text_editor::Content::new(),

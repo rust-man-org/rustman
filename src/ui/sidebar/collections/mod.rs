@@ -22,7 +22,7 @@ use crate::ui::components::{hairline, menu::{self as menus, Align}, scroll};
 use crate::ui::icons;
 use crate::ui::theme::{
     LINE_MD, LINE_SM, line,
-    HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD,
+    HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD,
     TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
@@ -41,7 +41,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(MenuId::SidebarNew);
     let label = hrow![
-        text("New").size(TEXT_SM).font(UI_FONT_MEDIUM),
+        text(crate::i18n::tr("New")).size(TEXT_SM).font(UI_FONT_MEDIUM),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
     .spacing(SPACE_XS)
@@ -60,22 +60,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
         });
     let panel = open.then(|| menu::new_menu(t));
     let new = menus::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed));
-    container(
-        hrow![
-            text("Collections").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
-            Space::new().width(Length::Fill),
-            new,
-        ]
-        .align_y(Alignment::Center),
-    )
-    .height(TAB_STRIP_HEIGHT - HAIRLINE)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .align_y(Alignment::Center)
-    .into()
+    super::header(t, crate::i18n::tr("Collections"), new)
 }
 
 /// Rows per block. The tree is a column of blocks: those near the viewport
@@ -140,17 +125,17 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     let create = button_with_icon(
         t,
         icons::folder_plus(),
-        "Create a collection",
+        crate::i18n::tr("Create a collection"),
         Variant::Secondary,
         Size::Regular,
     )
     .on_press(Message::Sidebar(SidebarMsg::NewCollection));
-    let import = button_with_icon(t, icons::import(), "Import", Variant::Ghost, Size::Regular)
+    let import = button_with_icon(t, icons::import(), crate::i18n::tr("Import"), Variant::Ghost, Size::Regular)
         .on_press(Message::Import(ImportMsg::ImportCollectionFile));
     container(
         column![
-            text("No collections yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Collections group related requests. Save a request into one, or import from Postman, Bruno or OpenAPI.")
+            text(crate::i18n::tr("No collections yet")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(crate::i18n::tr("Collections group related requests. Save a request into one, or import from Postman, Bruno or OpenAPI."))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

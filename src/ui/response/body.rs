@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 
 use iced::{
     Alignment, Background, Border, Element, Length,
@@ -52,7 +51,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
 fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
-        container(text("Parsing…").size(TEXT_SM).color(Palette::text_subtle()))
+        container(text(crate::i18n::tr("Parsing…")).size(TEXT_SM).color(Palette::text_subtle()))
             .padding([8, 12])
             .width(Length::Fill)
             .height(Length::Fill)
@@ -80,16 +79,18 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
     let held = tab.response_truncated_bytes?;
     let page_count = tab.viewer_page_count();
     let (start, end) = tab.viewer_page_span();
-    let mut note = format!(
-        "Page {} of {} · showing {} of {}",
-        tab.viewer_page + 1,
-        page_count,
-        human_bytes(end - start),
-        human_bytes(held),
+    let mut note = crate::i18n::fill(
+        "Page {page} of {pages} · showing {shown} of {total}",
+        &[
+            ("page", &(tab.viewer_page + 1)),
+            ("pages", &page_count),
+            ("shown", &human_bytes(end - start)),
+            ("total", &human_bytes(held)),
+        ],
     );
     let beyond = resp.body_size.saturating_sub(resp.body.len());
     if resp.body_stored && beyond > 0 {
-        let _ = write!(note, " (+{} past the preview limit)", human_bytes(beyond));
+        note.push_str(&crate::i18n::fill(" (+{size} past the preview limit)", &[("size", &human_bytes(beyond))]));
     }
     let page = tab.viewer_page;
     let step = |icon: text::Text<'a>, enabled: bool, msg: ResponseMsg| {
@@ -127,7 +128,7 @@ pub const SEARCH_INPUT_ID: &str = "response-body-search";
 fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message> {
     let has_matches = !search.matches.is_empty();
 
-    let input = text_input("Find in body", &search.query)
+    let input = text_input(crate::i18n::tr("Find in body"), &search.query)
         .id(SEARCH_INPUT_ID)
         .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
         // Fallback only: `FindKeys` handles Enter itself so it can tell
@@ -164,9 +165,9 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
                 style
             }),
         if case_on {
-            "Match case: on"
+            crate::i18n::tr("Match case: on")
         } else {
-            "Match case: off"
+            crate::i18n::tr("Match case: off")
         },
     );
 
@@ -194,19 +195,19 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
         step_button(
             icons::arrow_up(),
             ResponseMsg::SearchPrev,
-            "Previous match (Shift+Enter)"
+            crate::i18n::tr("Previous match (Shift+Enter)")
         ),
         step_button(
             icons::arrow_down(),
             ResponseMsg::SearchNext,
-            "Next match (Enter)"
+            crate::i18n::tr("Next match (Enter)")
         ),
         crate::ui::styles::tip(
             button(icons::close().size(11))
                 .on_press(Message::Response(ResponseMsg::SearchClose))
                 .padding([4, 6])
                 .style(crate::ui::styles::ghost_button),
-            "Close (Esc)",
+            crate::i18n::tr("Close (Esc)"),
         ),
     ]
     .spacing(6)
@@ -372,7 +373,7 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
     container(
         column![
             row![
-                text("HTML shown as readable text. Open or save the response for the full source.")
+                text(crate::i18n::tr("HTML shown as readable text. Open or save the response for the full source."))
                     .size(TEXT_CAPTION)
                     .color(Palette::text_subtle()),
                 Space::new().width(Length::Fill),
@@ -395,7 +396,7 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
 /// Compact "Save" action matching the toolbar's Copy button. Writes the
 /// response body — HTML source, JSON, text — to a file chosen by the user.
 fn save_text_button() -> Element<'static, Message> {
-    text_action_button("Save", Message::Response(ResponseMsg::SaveBody))
+    text_action_button(crate::i18n::tr("Save"), Message::Response(ResponseMsg::SaveBody))
 }
 
 /// Renders the HTML body in the system browser via a temp file, so a page
@@ -403,7 +404,7 @@ fn save_text_button() -> Element<'static, Message> {
 /// app.
 fn open_in_browser_button() -> Element<'static, Message> {
     text_action_button(
-        "Open in browser",
+        crate::i18n::tr("Open in browser"),
         Message::Response(ResponseMsg::OpenBodyInBrowser),
     )
 }
@@ -451,9 +452,9 @@ fn binary_view(resp: &HttpResponse) -> Element<'static, Message> {
     binary_view_with_note(
         resp,
         if is_pdf {
-            "PDFs aren't rendered in the app — save the response and open it in your PDF viewer."
+            crate::i18n::tr("PDFs aren't rendered in the app — save the response and open it in your PDF viewer.")
         } else {
-            "This response isn't valid text, so it can't be shown in the editor. Save it to open it with the right app."
+            crate::i18n::tr("This response isn't valid text, so it can't be shown in the editor. Save it to open it with the right app.")
         },
     )
 }
@@ -464,7 +465,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.clone())
-        .unwrap_or_else(|| "unknown type".to_owned());
+        .unwrap_or_else(|| crate::i18n::tr("unknown type").to_owned());
 
     let size_str = if resp.body_size < 1024 {
         format!("{} B", resp.body_size)
@@ -475,7 +476,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     };
 
     let mut content = column![
-        text("Binary response")
+        text(crate::i18n::tr("Binary response"))
             .size(TEXT_LG)
             .color(Palette::text())
             .font(crate::ui::theme::UI_FONT_MEDIUM),
@@ -496,7 +497,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     // note above says so.
     if resp.binary_data.is_some() {
         content = content.push(Space::new().height(14)).push(
-            button(text("Save response…").size(TEXT_SM).color(Palette::text()))
+            button(text(crate::i18n::tr("Save response…")).size(TEXT_SM).color(Palette::text()))
                 .on_press(Message::Response(ResponseMsg::SaveBody))
                 .style(|_t, status| {
                     let hovered = matches!(status, iced::widget::button::Status::Hovered);

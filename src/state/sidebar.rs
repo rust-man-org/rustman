@@ -112,9 +112,9 @@ impl PendingDelete {
     pub fn question(&self) -> String {
         let name = &self.name;
         match self.requests {
-            0 => format!("Delete '{name}'?"),
-            1 => format!("Delete '{name}' and its request?"),
-            n => format!("Delete '{name}' and its {n} requests?"),
+            0 => crate::i18n::fill("Delete '{name}'?", &[("name", name)]),
+            1 => crate::i18n::fill("Delete '{name}' and its request?", &[("name", name)]),
+            n => crate::i18n::fill("Delete '{name}' and its {n} requests?", &[("name", name), ("n", &n)]),
         }
     }
 }

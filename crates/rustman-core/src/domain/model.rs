@@ -37,6 +37,8 @@ pub struct Request {
     /// What the scripting `cookie()` built-in reads. Not sent.
     pub script_cookies: Vec<KeyValue>,
     pub scripts: Scripts,
+    /// This request's own timeout in ms; see [`crate::run::timeout_or`].
+    pub timeout_ms: Option<u64>,
 }
 
 /// The pre-request and test scripts.
@@ -442,6 +444,7 @@ impl From<SavedRequest> for Request {
                 pre_request: r.pre_request_script,
                 test: r.test_script,
             },
+            timeout_ms: r.timeout_ms,
         }
     }
 }
@@ -484,6 +487,7 @@ impl From<Request> for SavedRequest {
             jwt_algo: JWT_ALGO.to_owned(),
             pre_request_script: r.scripts.pre_request,
             test_script: r.scripts.test,
+            timeout_ms: r.timeout_ms,
         }
     }
 }
@@ -520,6 +524,8 @@ struct SavedRequestRef<'a> {
     jwt_algo: &'a str,
     pre_request_script: &'a str,
     test_script: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
 }
 
 impl Serialize for Request {
@@ -553,6 +559,7 @@ impl Serialize for Request {
             jwt_algo: JWT_ALGO,
             pre_request_script: &self.scripts.pre_request,
             test_script: &self.scripts.test,
+            timeout_ms: self.timeout_ms,
         }
         .serialize(serializer)
     }
@@ -583,6 +590,17 @@ mod tests {
                 subject: "sub".into(),
             },
         }
+    }
+
+    #[test]
+    fn a_timeout_is_written_only_when_set_and_survives_both_shapes() {
+        let mut saved = SavedRequest::new_in("c".into(), "r".into());
+        let json = |r: &SavedRequest| serde_json::to_string(&Request::from(r.clone())).unwrap();
+        assert!(!json(&saved).contains("timeout_ms"));
+        saved.timeout_ms = Some(2_500);
+        assert_eq!(json(&saved), serde_json::to_string(&saved).unwrap());
+        let read: Request = serde_json::from_str(&json(&saved)).unwrap();
+        assert_eq!(SavedRequest::from(read).timeout_ms, Some(2_500));
     }
 
     #[test]

@@ -154,7 +154,6 @@ fn imported(path: &Path) -> Result<ImportOutcome, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use rustman_testkit::TempDir;
 
@@ -166,7 +165,7 @@ mod tests {
             request: None,
             env: None,
             vars: Vec::new(),
-            timeout: Duration::from_secs(30),
+            timeout: None,
             insecure: false,
             scripts: true,
             json: false,

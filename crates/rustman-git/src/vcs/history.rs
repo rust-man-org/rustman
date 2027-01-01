@@ -208,7 +208,7 @@ pub fn branches(data_dir: &Path) -> Result<Vec<BranchInfo>, GitError> {
     let mut out = Vec::new();
     for item in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = item?;
-        if let Ok(Some(name)) = branch.name() {
+        if let Ok(name) = branch.name() {
             out.push(BranchInfo {
                 name: name.to_owned(),
                 is_head: branch.is_head(),

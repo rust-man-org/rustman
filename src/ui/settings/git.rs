@@ -27,14 +27,14 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         vec![
             setting_row(
                 t,
-                "Name",
-                "Leave empty to use your git config. If set, every commit Rustman makes uses it.",
-                input(fallback.map_or("Your Name", |id| id.name.as_str()), &state.git_user_name, SettingsMsg::GitNameChanged),
+                crate::i18n::tr("Name"),
+                crate::i18n::tr("Leave empty to use your git config. If set, every commit Rustman makes uses it."),
+                input(fallback.map_or(crate::i18n::tr("Your Name"), |id| id.name.as_str()), &state.git_user_name, SettingsMsg::GitNameChanged),
             ),
             setting_row(
                 t,
-                "Email",
-                "Goes with the name. Rustman never changes your git config.",
+                crate::i18n::tr("Email"),
+                crate::i18n::tr("Goes with the name. Rustman never changes your git config."),
                 input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
             ),
         ],

@@ -439,7 +439,7 @@ fn one_unreadable_history_row_does_not_hide_the_rest() {
 
 #[test]
 fn summaries_list_history_without_reading_any_request() {
-    let (_dir, conn) = db();
+    let (_dir, mut conn) = db();
     let small = history_entry();
     let mut huge = history_entry();
     huge.id = "hist-huge".into();
